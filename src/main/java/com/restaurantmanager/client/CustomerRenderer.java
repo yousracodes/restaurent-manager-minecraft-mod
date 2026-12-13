@@ -8,16 +8,15 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 
 public class CustomerRenderer<T extends CustomerEntity> extends HumanoidMobRenderer<T, PlayerModel<T>> {
@@ -89,14 +88,12 @@ public class CustomerRenderer<T extends CustomerEntity> extends HumanoidMobRende
         poseStack.mulPose(renderDispatcher.cameraOrientation());
         poseStack.scale(-1.0F, -1.0F, 1.0F);
 
-        PoseStack.Pose pose = poseStack.last();
-        Matrix4f positionMatrix = pose.pose();
-        Matrix3f normalMatrix = pose.normal();
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityTranslucent(texture));
-        addIconVertex(consumer, positionMatrix, normalMatrix, -halfSize, -halfSize, 0.0F, 0.0F, 0.0F, packedLight);
-        addIconVertex(consumer, positionMatrix, normalMatrix, halfSize, -halfSize, 0.0F, 1.0F, 0.0F, packedLight);
-        addIconVertex(consumer, positionMatrix, normalMatrix, halfSize, halfSize, 0.0F, 1.0F, 1.0F, packedLight);
-        addIconVertex(consumer, positionMatrix, normalMatrix, -halfSize, halfSize, 0.0F, 0.0F, 1.0F, packedLight);
+        Matrix4f positionMatrix = poseStack.last().pose();
+        VertexConsumer consumer = buffer.getBuffer(RenderType.text(texture));
+        addIconVertex(consumer, positionMatrix, -halfSize, -halfSize, 0.0F, 0.0F, 0.0F);
+        addIconVertex(consumer, positionMatrix, -halfSize, halfSize, 0.0F, 0.0F, 1.0F);
+        addIconVertex(consumer, positionMatrix, halfSize, halfSize, 0.0F, 1.0F, 1.0F);
+        addIconVertex(consumer, positionMatrix, halfSize, -halfSize, 0.0F, 1.0F, 0.0F);
         poseStack.popPose();
 
         renderStateLabel(customer, poseStack, buffer, packedLight);
@@ -120,14 +117,12 @@ public class CustomerRenderer<T extends CustomerEntity> extends HumanoidMobRende
         poseStack.popPose();
     }
 
-    private static void addIconVertex(VertexConsumer consumer, Matrix4f positionMatrix, Matrix3f normalMatrix,
-                                      float x, float y, float z, float u, float v, int packedLight) {
+    private static void addIconVertex(VertexConsumer consumer, Matrix4f positionMatrix,
+                                      float x, float y, float z, float u, float v) {
         consumer.vertex(positionMatrix, x, y, z)
                 .color(255, 255, 255, 255)
                 .uv(u, v)
-                .overlayCoords(OverlayTexture.NO_OVERLAY)
-                .uv2(packedLight)
-                .normal(normalMatrix, 0.0F, 1.0F, 0.0F)
+                .uv2(LightTexture.FULL_BRIGHT)
                 .endVertex();
     }
 
