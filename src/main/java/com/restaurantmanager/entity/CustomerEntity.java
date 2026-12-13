@@ -11,6 +11,8 @@ import com.restaurantmanager.network.ModNetwork;
 import com.restaurantmanager.network.packet.OpenCustomerSuggestionPacket;
 import com.restaurantmanager.network.packet.OpenTakeoutNegotiationPacket;
 import com.restaurantmanager.restaurant.Restaurant;
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
+import com.restaurantmanager.restaurant.RestaurantLayoutMode;
 import com.restaurantmanager.restaurant.RestaurantMenu;
 import com.restaurantmanager.restaurant.RestaurantManager;
 import com.restaurantmanager.restaurant.SeatTableLink;
@@ -126,6 +128,7 @@ public abstract class CustomerEntity extends PathfinderMob {
     private Vec3 entranceTarget;
     private Vec3 exitTarget;
     private Vec3 finalLeaveTarget;
+    private BlockPos routeServicePos;
     protected Vec3 seatTarget;
     protected Vec3 queueTarget;
     protected Vec3 counterTarget;
@@ -344,6 +347,18 @@ public abstract class CustomerEntity extends PathfinderMob {
             return;
         }
 
+        if (restaurant != null && state != CustomerState.LEAVING
+                && state != CustomerState.SERVED && state != CustomerState.PAYING
+                && this.level() instanceof ServerLevel serverLevel) {
+            RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, serverLevel);
+            if (!access.supports(serviceType)) {
+                leaveUnserved("Leaving: restaurant service is no longer available.");
+                releaseAllReservations();
+                return;
+            }
+            validateReservedTargets(access, serverLevel);
+        }
+
         if (state == CustomerState.SPAWN && restaurant != null) {
             setConfiguredServiceType();
             createRequests();
@@ -537,9 +552,9 @@ public abstract class CustomerEntity extends PathfinderMob {
                 updateRestaurantTargets(serverLevel);
                 restoreReservedCounterAfterLoad();
                 if (state == CustomerState.SPAWN) {
-                    if (entranceTarget != null) {
+                    if (entranceTarget != null && !restaurant.isPositionRestricted(BlockPos.containing(entranceTarget))) {
                         this.setPos(entranceTarget.x, entranceTarget.y, entranceTarget.z);
-                    } else {
+                    } else if (restaurant.isPositionRestricted(this.blockPosition())) {
                         this.setPos(restaurant.getSignPos().getX() + 1.5, restaurant.getSignPos().getY(), restaurant.getSignPos().getZ() + 0.5);
                     }
                 }
@@ -559,22 +574,56 @@ public abstract class CustomerEntity extends PathfinderMob {
             entranceTarget = null;
             exitTarget = null;
             finalLeaveTarget = null;
+            routeServicePos = null;
             return;
         }
         BlockPos center = BlockPos.containing(restaurant.getBounds().getCenter());
         double radius = Math.max(16.0, Math.max(restaurant.getBounds().getXsize(), restaurant.getBounds().getZsize()) + 8.0);
-        if (restaurant.getDoorBellPos().isEmpty()) {
-            RestaurantManager.get(level).refreshLayoutBlocks(restaurant, level);
-        }
-        Optional<Vec3> doorBellTarget = restaurant.getDoorBellPos()
+        RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, level);
+        Optional<Vec3> doorBellTarget = access.doorBells().stream().findFirst()
                 .flatMap(pos -> RestaurantSeatingApi.getPoint(pos, level))
                 .map(MarkedPoint::getInteractionPosition)
-                .or(() -> restaurant.getDoorBellPos().map(Vec3::atBottomCenterOf));
-        entranceTarget = doorBellTarget.or(() -> RestaurantSeatingApi.findNearestEntrance(center, radius, level)
-                .map(MarkedPoint::getInteractionPosition)
-        ).orElse(null);
+                .or(() -> access.doorBells().stream().findFirst().map(Vec3::atBottomCenterOf));
+        Optional<Vec3> takeoutArrival = serviceType == CustomerServiceType.TAKEOUT
+                ? access.cashRegisters().stream().findFirst()
+                .flatMap(pos -> getCounterTarget(pos, level))
+                : Optional.empty();
+        routeServicePos = !access.doorBells().isEmpty()
+                ? access.doorBells().get(0)
+                : serviceType == CustomerServiceType.TAKEOUT && !access.cashRegisters().isEmpty()
+                ? access.cashRegisters().get(0)
+                : restaurant.getSignPos();
+        Optional<Vec3> roomEntrance = restaurant.getLayoutMode() == RestaurantLayoutMode.ROOM
+                ? RestaurantSeatingApi.findNearestEntrance(center, radius, level).map(MarkedPoint::getInteractionPosition)
+                : Optional.empty();
+        entranceTarget = doorBellTarget.or(() -> takeoutArrival).or(() -> roomEntrance)
+                .orElseGet(() -> Vec3.atBottomCenterOf(restaurant.getSignPos()));
         exitTarget = doorBellTarget.orElse(null);
         finalLeaveTarget = getSignLeavingTarget(center, level);
+    }
+
+    private void validateReservedTargets(RestaurantCustomerAccess access, ServerLevel level) {
+        BlockPos desiredRouteService = !access.doorBells().isEmpty()
+                ? access.doorBells().get(0)
+                : serviceType == CustomerServiceType.TAKEOUT && !access.cashRegisters().isEmpty()
+                ? access.cashRegisters().get(0)
+                : restaurant.getSignPos();
+        if (!desiredRouteService.equals(routeServicePos)) {
+            updateRestaurantTargets(level);
+        }
+        if (reservedCounterPos != null && !access.containsCounter(reservedCounterPos)) {
+            releaseReservedCounter();
+            if (serviceType == CustomerServiceType.TAKEOUT) {
+                state = CustomerState.MOVING_TO_COUNTER;
+            }
+        }
+        if (reservedSeatPos != null && !access.containsSeat(reservedSeatPos)) {
+            prepareToLeave();
+            releaseReservedSeat();
+            if (serviceType == CustomerServiceType.DINE_IN) {
+                state = CustomerState.ENTERING;
+            }
+        }
     }
 
     private Vec3 getSignLeavingTarget(BlockPos restaurantCenter, ServerLevel level) {
@@ -605,6 +654,20 @@ public abstract class CustomerEntity extends PathfinderMob {
 
     public UUID getRestaurantId() {
         return restaurantId;
+    }
+
+    @javax.annotation.Nullable
+    public Restaurant getAssignedRestaurant(ServerLevel level) {
+        if (this.restaurant == null && this.restaurantId != null && level != null) {
+            this.restaurant = RestaurantManager.get(level).findById(this.restaurantId).orElse(null);
+        }
+        return this.restaurant;
+    }
+
+    public void invalidatePathForRestrictedAreas() {
+        this.getNavigation().stop();
+        this.seatSearchCooldown = 0;
+        this.counterSearchCooldown = 0;
     }
 
     public void leaveBecauseRestaurantClosed() {
@@ -1286,13 +1349,27 @@ public abstract class CustomerEntity extends PathfinderMob {
 
         AABB bounds = restaurant.getBounds();
         BlockPos center = BlockPos.containing(bounds.getCenter());
-        double radius = Math.max(8.0, Math.max(bounds.getXsize(), bounds.getZsize()) + 4.0);
-        Optional<MarkedPoint> queueSpot = RestaurantSeatingApi.findNearestAvailableQueueSpot(center, radius, serverLevel);
+        double roomRadius = restaurant.getLayoutMode() == RestaurantLayoutMode.ROOM
+                ? Math.max(8.0, Math.max(bounds.getXsize(), bounds.getZsize()) + 4.0)
+                : 0.0;
+        Optional<MarkedPoint> queueSpot = RestaurantSeatingApi.findNearestAvailableQueueSpot(
+                center,
+                64.0,
+                roomRadius,
+                restaurant.getId(),
+                point -> !restaurant.isPositionRestricted(point.getPos())
+                        && !restaurant.isPositionRestricted(BlockPos.containing(point.getInteractionPosition())),
+                serverLevel
+        );
         if (queueSpot.isEmpty()) {
             return false;
         }
 
         MarkedPoint point = queueSpot.get();
+        if (restaurant.isPositionRestricted(point.getPos())
+                || restaurant.isPositionRestricted(BlockPos.containing(point.getInteractionPosition()))) {
+            return false;
+        }
         if (!RestaurantSeatingApi.occupyQueueSpot(point.getPos(), this.getUUID(), serverLevel)) {
             return false;
         }
@@ -1305,17 +1382,19 @@ public abstract class CustomerEntity extends PathfinderMob {
         if (!(this.level() instanceof ServerLevel serverLevel) || restaurant == null) {
             return false;
         }
+        RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, serverLevel);
         if (reservedCounterPos != null) {
-            refreshCounterTarget();
-            return true;
+            if (access.containsCounter(reservedCounterPos)) {
+                refreshCounterTarget();
+                return true;
+            }
+            releaseReservedCounter();
         }
         if (counterSearchCooldown > 0) {
             return false;
         }
 
-        Optional<BlockPos> restaurantCounter = restaurant.getCounterPos();
-        if (restaurantCounter.isPresent()) {
-            BlockPos counterPos = restaurantCounter.get();
+        for (BlockPos counterPos : access.cashRegisters()) {
             RestaurantSeatingApi.markCounter(counterPos, serverLevel);
             if (reserveTakeoutCounterSlot(counterPos)) {
                 reservedCounterPos = counterPos;
@@ -1323,6 +1402,9 @@ public abstract class CustomerEntity extends PathfinderMob {
                 counterSearchCooldown = 0;
                 return true;
             }
+        }
+
+        if (restaurant.getLayoutMode() == RestaurantLayoutMode.MANUAL) {
             counterSearchCooldown = staggeredCooldown(RESERVATION_SEARCH_INTERVAL);
             return false;
         }
@@ -1364,6 +1446,10 @@ public abstract class CustomerEntity extends PathfinderMob {
 
     protected void refreshCounterTarget() {
         if (!(this.level() instanceof ServerLevel serverLevel) || reservedCounterPos == null) {
+            return;
+        }
+        if (restaurant == null || !RestaurantCustomerAccess.inspect(restaurant, serverLevel).containsCounter(reservedCounterPos)) {
+            releaseReservedCounter();
             return;
         }
         if (!RestaurantSeatingApi.isCounter(reservedCounterPos, serverLevel)) {
@@ -1607,6 +1693,7 @@ public abstract class CustomerEntity extends PathfinderMob {
                 .filter(Restaurant::isActive)
                 .filter(Restaurant::isOpen)
                 .filter(Restaurant::hasMenuItems)
+                .filter(candidate -> RestaurantCustomerAccess.inspect(candidate, level).supports(serviceType))
                 .filter(restaurant -> restaurantId == null || !restaurant.getId().equals(restaurantId))
                 .filter(restaurant -> restaurant.getSignPos().distSqr(this.blockPosition()) <= 96.0 * 96.0)
                 .min((first, second) -> Double.compare(

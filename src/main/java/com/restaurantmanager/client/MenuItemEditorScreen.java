@@ -3,16 +3,16 @@ package com.restaurantmanager.client;
 import com.restaurantmanager.food.FoodRegistryScanner;
 import com.restaurantmanager.item.RestaurantMenuItem;
 import com.restaurantmanager.network.ModNetwork;
-import com.restaurantmanager.network.packet.SaveRestaurantMenuPacket;
 import com.restaurantmanager.network.packet.SaveMenuItemPacket;
+import com.restaurantmanager.network.packet.SaveRestaurantMenuPacket;
 import com.restaurantmanager.restaurant.MenuCategory;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -24,13 +24,89 @@ import java.util.List;
 import java.util.Locale;
 
 public class MenuItemEditorScreen extends Screen {
-    private static final int TEXTURE_SIZE = 1254;
-    private static final int LIGHT_TEXT_COLOR = 0xFFF2D2;
+    private static final ResourceLocation BACKGROUND =
+            new ResourceLocation("restaurantmanager", "textures/gui/restaurant_menu_editor.png");
+    private static final ResourceLocation SEARCH_ICON =
+            new ResourceLocation("restaurantmanager", "textures/gui/search_icon.png");
+    private static final int TEXTURE_SIZE = 256;
+    private static final int SEARCH_ICON_TEXTURE_SIZE = 12;
     private static final int DARK_TEXT_COLOR = 0x2B2118;
     private static final int MUTED_TEXT_COLOR = 0x6F5538;
     private static final int DANGER_TEXT_COLOR = 0x9D1E16;
+    private static final int HOVER_TINT = 0x33FFF8E6;
+    private static final int SELECTED_ROW_TINT = 0x266A8D46;
+    private static final int REMOVE_HOVER_TINT = 0x33C84B31;
+    private static final int SCROLL_THUMB_FILL = 0xFFEEDEC8;
+    private static final int SCROLL_THUMB_HOVER = 0xFFF5E8D5;
+    private static final int SCROLL_THUMB_HIGHLIGHT = 0xFFFCF4E7;
+    private static final int SCROLL_THUMB_SHADE = 0xFFB89F80;
+    private static final int SCROLL_THUMB_CAP = 0xFF573E26;
     private static final int VISIBLE_ROWS = 6;
-    private static final float ITEM_ICON_SCALE = 0.7F;
+
+    // Exact 256x256 texture layout constants
+    private static final int HEADER_X = 36;
+    private static final int HEADER_Y = 11;
+    private static final int HEADER_WIDTH = 184;
+    private static final int HEADER_HEIGHT = 20;
+
+    private static final int MENU_NAME_BOX_X = 26;
+    private static final int MENU_NAME_BOX_Y = 34;
+    private static final int MENU_NAME_BOX_WIDTH = 204;
+    private static final int MENU_NAME_BOX_HEIGHT = 16;
+
+    private static final int CATEGORY_LEFT_X = 58;
+    private static final int CATEGORY_RIGHT_X = 182;
+    private static final int CATEGORY_Y = 53;
+    private static final int CATEGORY_BUTTON_SIZE = 16;
+    private static final int CATEGORY_BOX_X = 77;
+    private static final int CATEGORY_BOX_WIDTH = 102;
+    private static final int CATEGORY_BOX_HEIGHT = 16;
+
+    private static final int LEFT_PANE_X = 11;
+    private static final int RIGHT_PANE_X = 130;
+    private static final int PANE_Y = 71;
+    private static final int PANE_WIDTH = 115;
+    private static final int PANE_HEIGHT = 153;
+
+    private static final int SEARCH_ICON_BOX_X = 15;
+    private static final int SEARCH_ICON_X = 17;
+    private static final int SEARCH_ICON_Y = 77;
+    private static final int SEARCH_BAR_Y = 75;
+    private static final int SEARCH_BAR_HEIGHT = 16;
+    private static final int SEARCH_INPUT_X = 31;
+    private static final int SEARCH_INPUT_WIDTH = 81;
+    private static final int SEARCH_TEXT_X = 34;
+    private static final int SEARCH_TEXT_WIDTH = 74;
+
+    private static final int LIST_START_Y = 94;
+    private static final int ROW_STRIDE = 21;
+    private static final int ROW_INNER_HEIGHT = 20;
+    private static final int FOOD_ROW_X = 16;
+    private static final int SELECTED_ROW_X = 135;
+    private static final int ROW_INNER_WIDTH = 95;
+    private static final int FOOD_ICON_X = 18;
+    private static final int SELECTED_ICON_X = 137;
+    private static final int ICON_SLOT_OFFSET_Y = 2;
+    private static final int ICON_SLOT_INNER_SIZE = 16;
+    private static final int FOOD_TEXT_X = 37;
+    private static final int FOOD_TEXT_WIDTH = 72;
+    private static final int SELECTED_TEXT_X = 156;
+    private static final int SELECTED_TEXT_WIDTH = 54;
+    private static final int REMOVE_BUTTON_X = 212;
+    private static final int REMOVE_BUTTON_OFFSET_Y = 2;
+    private static final int REMOVE_BUTTON_SIZE = 16;
+
+    private static final int LEFT_SCROLL_X = 115;
+    private static final int RIGHT_SCROLL_X = 234;
+    private static final int SCROLL_TRACK_Y = 94;
+    private static final int SCROLL_TRACK_WIDTH = 6;
+    private static final int SCROLL_TRACK_HEIGHT = 125;
+
+    private static final int SAVE_X = 42;
+    private static final int CANCEL_X = 130;
+    private static final int ACTION_Y = 227;
+    private static final int ACTION_WIDTH = 84;
+    private static final int ACTION_HEIGHT = 18;
 
     private final InteractionHand hand;
     private final BlockPos restaurantSignPos;
@@ -44,39 +120,9 @@ public class MenuItemEditorScreen extends Screen {
     private int leftPos;
     private int topPos;
     private int guiSize;
-    private int restaurantNameX;
-    private int restaurantNameY;
-    private int restaurantNameWidth;
-    private int menuNameX;
-    private int menuNameY;
-    private int menuNameWidth;
-    private int categoryX;
-    private int categoryY;
-    private int categoryWidth;
-    private int categoryLeftX;
-    private int categoryRightX;
-    private int categoryButtonY;
-    private int categoryButtonSize;
-    private int searchX;
-    private int searchY;
-    private int searchWidth;
-    private int foodListX;
-    private int foodListY;
-    private int foodListWidth;
-    private int selectedListX;
-    private int selectedListY;
-    private int selectedListWidth;
-    private int rowHeight;
-    private int iconSize;
-    private int removeButtonSize;
-    private int saveX;
-    private int saveY;
-    private int cancelX;
-    private int cancelY;
-    private int actionWidth;
-    private int actionHeight;
     private int foodScrollOffset;
     private int selectedScrollOffset;
+    private int draggingScrollbar; // 0 = none, 1 = food, 2 = selected
 
     public MenuItemEditorScreen(InteractionHand hand, ItemStack stack) {
         super(Component.literal("Restaurant Menu"));
@@ -104,56 +150,29 @@ public class MenuItemEditorScreen extends Screen {
 
     @Override
     protected void init() {
-        this.guiSize = Math.min(285, Math.min(this.width - 20, this.height - 20));
+        this.guiSize = Math.min(TEXTURE_SIZE, Math.min(this.width - 8, this.height - 8));
         this.leftPos = (this.width - this.guiSize) / 2;
         this.topPos = (this.height - this.guiSize) / 2;
 
-        this.restaurantNameX = textureX(240);
-        this.restaurantNameY = textureY(142);
-        this.restaurantNameWidth = textureWidth(770);
-        this.menuNameX = textureX(205);
-        this.menuNameY = textureY(256);
-        this.menuNameWidth = textureWidth(850);
+        String existingMenuName = this.menuNameBox != null ? this.menuNameBox.getValue() : this.initialTitle;
+        String existingSearch = this.searchBox != null ? this.searchBox.getValue() : "";
 
-        this.categoryLeftX = textureX(331);
-        this.categoryRightX = textureX(857);
-        this.categoryButtonY = textureY(318);
-        this.categoryButtonSize = textureWidth(70);
-        this.categoryX = textureX(426);
-        this.categoryY = textureY(346);
-        this.categoryWidth = textureWidth(405);
-
-        this.searchX = textureX(230);
-        this.searchY = textureY(448);
-        this.searchWidth = textureWidth(303);
-        this.foodListX = textureX(137);
-        this.foodListY = textureY(502);
-        this.foodListWidth = textureWidth(430);
-        this.selectedListX = textureX(662);
-        this.selectedListY = textureY(500);
-        this.selectedListWidth = textureWidth(420);
-        this.rowHeight = textureHeight(79);
-        this.iconSize = Math.max(16, textureWidth(52));
-        this.removeButtonSize = Math.max(14, textureWidth(53));
-
-        this.saveX = textureX(252);
-        this.saveY = textureY(1044);
-        this.cancelX = textureX(638);
-        this.cancelY = this.saveY;
-        this.actionWidth = textureWidth(365);
-        this.actionHeight = textureHeight(82);
-
-        this.menuNameBox = new EditBox(this.font, this.menuNameX, this.menuNameY, this.menuNameWidth, 16,
+        this.menuNameBox = new EditBox(this.font,
+                textureX(MENU_NAME_BOX_X + 4), textureY(MENU_NAME_BOX_Y + 4),
+                textureWidth(MENU_NAME_BOX_WIDTH - 8), textureHeight(MENU_NAME_BOX_HEIGHT - 4),
                 Component.literal("Menu Name"));
-        this.menuNameBox.setValue(this.initialTitle);
+        this.menuNameBox.setValue(existingMenuName);
         this.menuNameBox.setMaxLength(64);
         this.menuNameBox.setBordered(false);
         this.menuNameBox.setTextColor(DARK_TEXT_COLOR);
         this.menuNameBox.setTextColorUneditable(DARK_TEXT_COLOR);
         this.addRenderableWidget(this.menuNameBox);
 
-        this.searchBox = new EditBox(this.font, this.searchX, this.searchY, this.searchWidth, 16,
+        this.searchBox = new EditBox(this.font,
+                textureX(SEARCH_TEXT_X), textureY(SEARCH_BAR_Y + 4),
+                textureWidth(SEARCH_TEXT_WIDTH), textureHeight(SEARCH_BAR_HEIGHT - 4),
                 Component.literal("Search Foods"));
+        this.searchBox.setValue(existingSearch);
         this.searchBox.setMaxLength(64);
         this.searchBox.setBordered(false);
         this.searchBox.setTextColor(DARK_TEXT_COLOR);
@@ -170,143 +189,235 @@ public class MenuItemEditorScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(graphics);
-        drawEditorChrome(graphics);
+        graphics.blit(BACKGROUND, this.leftPos, this.topPos, this.guiSize, this.guiSize,
+                0.0F, 0.0F, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE, TEXTURE_SIZE);
 
-        drawCenteredDark(graphics, "Restaurant", this.restaurantNameX + this.restaurantNameWidth / 2, this.restaurantNameY);
-        drawEditableCenteredDark(graphics, this.menuNameBox, this.menuNameX + this.menuNameWidth / 2, this.menuNameY);
-        drawCenteredDark(graphics, this.category.getDisplayName(), this.categoryX + this.categoryWidth / 2, this.categoryY);
-        drawSearchIcon(graphics, textureX(139), textureY(427), textureWidth(52));
-        renderFoodCatalog(graphics, mouseX, mouseY);
-        renderSelectedItems(graphics, mouseX, mouseY);
-        renderActionLabel(graphics, this.saveX, this.saveY, this.actionWidth, this.actionHeight, "Save", mouseX, mouseY);
-        renderActionLabel(graphics, this.cancelX, this.cancelY, this.actionWidth, this.actionHeight, "Cancel", mouseX, mouseY);
-        renderArrowButton(graphics, this.categoryLeftX, this.categoryButtonY, false, mouseX, mouseY);
-        renderArrowButton(graphics, this.categoryRightX, this.categoryButtonY, true, mouseX, mouseY);
+        drawCenteredDark(graphics, "Restaurant",
+                textureX(HEADER_X) + textureWidth(HEADER_WIDTH) / 2,
+                centeredTextY(textureY(HEADER_Y), textureHeight(HEADER_HEIGHT)));
 
-        drawEditableFittedDark(graphics, this.searchBox, this.searchX, this.searchY, this.searchWidth, "Search");
-    }
+        drawEditableCenteredDark(graphics, this.menuNameBox,
+                textureX(MENU_NAME_BOX_X) + textureWidth(MENU_NAME_BOX_WIDTH) / 2,
+                centeredTextY(textureY(MENU_NAME_BOX_Y), textureHeight(MENU_NAME_BOX_HEIGHT)),
+                textureWidth(MENU_NAME_BOX_WIDTH - 10));
 
-    private void drawEditorChrome(GuiGraphics graphics) {
-        CodeGuiTheme.drawScreenPanel(graphics, this.leftPos, this.topPos, this.guiSize, this.guiSize);
-        CodeGuiTheme.drawWoodHeader(graphics, textureX(220), textureY(105), textureWidth(814), textureHeight(105));
-        CodeGuiTheme.drawInsetPanel(graphics, textureX(190), textureY(228), textureWidth(875), textureHeight(82));
-        CodeGuiTheme.drawInsetPanel(graphics, textureX(420), textureY(318), textureWidth(414), textureHeight(83));
+        drawCenteredDark(graphics, this.category.getDisplayName(),
+                textureX(CATEGORY_BOX_X) + textureWidth(CATEGORY_BOX_WIDTH) / 2,
+                centeredTextY(textureY(CATEGORY_Y), textureHeight(CATEGORY_BOX_HEIGHT)));
 
-        int paneY = textureY(406);
-        int paneHeight = textureHeight(620);
-        CodeGuiTheme.drawInsetPanel(graphics, textureX(115), paneY, textureWidth(500), paneHeight);
-        CodeGuiTheme.drawInsetPanel(graphics, textureX(636), paneY, textureWidth(500), paneHeight);
-        CodeGuiTheme.drawInsetPanel(graphics, textureX(218), textureY(421), textureWidth(350), textureHeight(69));
+        renderArrowHover(graphics, textureX(CATEGORY_LEFT_X), textureY(CATEGORY_Y), mouseX, mouseY);
+        renderArrowHover(graphics, textureX(CATEGORY_RIGHT_X), textureY(CATEGORY_Y), mouseX, mouseY);
 
-        graphics.drawString(this.font, Component.literal("FOODS"), textureX(137), textureY(414),
-                CodeGuiTheme.MUTED_TEXT, false);
-        graphics.drawString(this.font, Component.literal("SELECTED"), textureX(662), textureY(414),
-                CodeGuiTheme.MUTED_TEXT, false);
-        for (int row = 1; row < VISIBLE_ROWS; row++) {
-            CodeGuiTheme.drawSeparator(graphics, this.foodListX, this.foodListY + row * this.rowHeight - 2,
-                    this.foodListWidth);
-            CodeGuiTheme.drawSeparator(graphics, this.selectedListX, this.selectedListY + row * this.rowHeight - 2,
-                    this.selectedListWidth);
+        drawSearchIcon(graphics, textureX(SEARCH_ICON_X), textureY(SEARCH_ICON_Y),
+                textureWidth(SEARCH_ICON_TEXTURE_SIZE), textureHeight(SEARCH_ICON_TEXTURE_SIZE));
+        drawEditableFittedDark(graphics, this.searchBox,
+                textureX(SEARCH_TEXT_X),
+                centeredTextY(textureY(SEARCH_BAR_Y), textureHeight(SEARCH_BAR_HEIGHT)),
+                textureWidth(SEARCH_TEXT_WIDTH), "Search");
+
+        drawSelectedHeader(graphics);
+
+        ItemStack hoveredFood = renderFoodCatalog(graphics, mouseX, mouseY);
+        ItemStack hoveredSelected = renderSelectedItems(graphics, mouseX, mouseY);
+
+        renderScrollbar(graphics, LEFT_SCROLL_X, this.filteredFoods.size(), this.foodScrollOffset,
+                getMaxFoodScroll(), mouseX, mouseY, this.draggingScrollbar == 1);
+        renderScrollbar(graphics, RIGHT_SCROLL_X, this.selectedItems.size(), this.selectedScrollOffset,
+                getMaxSelectedScroll(), mouseX, mouseY, this.draggingScrollbar == 2);
+
+        renderActionLabel(graphics, textureX(SAVE_X), textureY(ACTION_Y),
+                textureWidth(ACTION_WIDTH), textureHeight(ACTION_HEIGHT), "Save", mouseX, mouseY);
+        renderActionLabel(graphics, textureX(CANCEL_X), textureY(ACTION_Y),
+                textureWidth(ACTION_WIDTH), textureHeight(ACTION_HEIGHT), "Cancel", mouseX, mouseY);
+
+        ItemStack hoveredTooltip = !hoveredSelected.isEmpty() ? hoveredSelected : hoveredFood;
+        if (!hoveredTooltip.isEmpty()) {
+            graphics.renderTooltip(this.font, hoveredTooltip, mouseX, mouseY);
         }
     }
 
-    private void renderFoodCatalog(GuiGraphics graphics, int mouseX, int mouseY) {
+    private void drawSelectedHeader(GuiGraphics graphics) {
+        String label = this.selectedItems.isEmpty()
+                ? "Selected"
+                : "Selected (" + this.selectedItems.size() + ")";
+        drawCentered(graphics, label,
+                textureX(SELECTED_ROW_X) + textureWidth(ROW_INNER_WIDTH) / 2,
+                centeredTextY(textureY(SEARCH_BAR_Y), textureHeight(SEARCH_BAR_HEIGHT)),
+                MUTED_TEXT_COLOR);
+    }
+
+    private ItemStack renderFoodCatalog(GuiGraphics graphics, int mouseX, int mouseY) {
         ItemStack hovered = ItemStack.EMPTY;
+        int rowX = textureX(FOOD_ROW_X);
+        int rowW = textureWidth(ROW_INNER_WIDTH);
+        int rowH = textureHeight(ROW_INNER_HEIGHT);
+        int iconX = textureX(FOOD_ICON_X);
+        int iconSize = textureWidth(ICON_SLOT_INNER_SIZE);
+        int textX = textureX(FOOD_TEXT_X);
+        int textW = textureWidth(FOOD_TEXT_WIDTH);
+
         int end = Math.min(this.filteredFoods.size(), this.foodScrollOffset + VISIBLE_ROWS);
         for (int i = this.foodScrollOffset; i < end; i++) {
             int row = i - this.foodScrollOffset;
-            int rowY = this.foodListY + row * this.rowHeight;
+            int rowTopTexY = LIST_START_Y + row * ROW_STRIDE;
+            int rowY = textureY(rowTopTexY);
             ItemStack stack = this.filteredFoods.get(i);
             ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
             boolean alreadySelected = id != null && this.selectedItems.contains(id);
-            boolean hoveredRow = isInside(mouseX, mouseY, this.foodListX, rowY, this.foodListWidth, this.rowHeight - 3);
+            boolean hoveredRow = isInside(mouseX, mouseY, rowX, rowY, rowW, rowH);
+            if (alreadySelected) {
+                graphics.fill(rowX, rowY, rowX + rowW, rowY + rowH, SELECTED_ROW_TINT);
+            }
             if (hoveredRow) {
-                graphics.fill(this.foodListX, rowY, this.foodListX + this.foodListWidth, rowY + this.rowHeight - 3, 0x22FFFFFF);
+                graphics.fill(rowX, rowY, rowX + rowW, rowY + rowH, HOVER_TINT);
                 hovered = stack;
             }
-            if (alreadySelected) {
-                graphics.fill(this.foodListX, rowY, this.foodListX + this.foodListWidth, rowY + this.rowHeight - 3, 0x226A8D46);
-            }
-            int iconX = textureX(146);
-            int iconY = rowY + Math.max(0, (this.rowHeight - this.iconSize) / 2);
-            renderScaledItem(graphics, stack, iconX, iconY);
-            drawFittedDark(graphics, stack.getHoverName().getString(), textureX(213), rowY + this.rowHeight / 2 - 5,
-                    textureWidth(345));
+            int iconY = textureY(rowTopTexY + ICON_SLOT_OFFSET_Y);
+            renderSlotItem(graphics, stack, iconX, iconY, iconSize);
+            drawFittedDark(graphics, stack.getHoverName().getString(), textX, centeredTextY(rowY, rowH), textW);
         }
         if (this.filteredFoods.isEmpty()) {
-            drawCenteredDark(graphics, "No foods found", textureX(355), textureY(720));
+            drawCentered(graphics, "No foods found",
+                    rowX + rowW / 2, textureY(152), MUTED_TEXT_COLOR);
         }
-        if (!hovered.isEmpty()) {
-            graphics.renderTooltip(this.font, hovered, mouseX, mouseY);
-        }
+        return hovered;
     }
 
-    private void renderSelectedItems(GuiGraphics graphics, int mouseX, int mouseY) {
+    private ItemStack renderSelectedItems(GuiGraphics graphics, int mouseX, int mouseY) {
         ItemStack hovered = ItemStack.EMPTY;
+        int rowX = textureX(SELECTED_ROW_X);
+        int rowW = textureWidth(ROW_INNER_WIDTH);
+        int rowH = textureHeight(ROW_INNER_HEIGHT);
+        int iconX = textureX(SELECTED_ICON_X);
+        int iconSize = textureWidth(ICON_SLOT_INNER_SIZE);
+        int textX = textureX(SELECTED_TEXT_X);
+        int textW = textureWidth(SELECTED_TEXT_WIDTH);
+        int removeX = textureX(REMOVE_BUTTON_X);
+        int removeSize = textureWidth(REMOVE_BUTTON_SIZE);
+
         int end = Math.min(this.selectedItems.size(), this.selectedScrollOffset + VISIBLE_ROWS);
         for (int i = this.selectedScrollOffset; i < end; i++) {
             int row = i - this.selectedScrollOffset;
-            int rowY = this.selectedListY + row * this.rowHeight;
+            int rowTopTexY = LIST_START_Y + row * ROW_STRIDE;
+            int rowY = textureY(rowTopTexY);
             ItemStack stack = stackForId(this.selectedItems.get(i));
-            boolean hoveredRow = isInside(mouseX, mouseY, this.selectedListX, rowY, this.selectedListWidth, this.rowHeight - 3);
-            if (hoveredRow) {
-                graphics.fill(this.selectedListX, rowY, this.selectedListX + this.selectedListWidth, rowY + this.rowHeight - 3, 0x22FFFFFF);
+            int removeY = textureY(rowTopTexY + REMOVE_BUTTON_OFFSET_Y);
+            boolean hoveredRemove = isInside(mouseX, mouseY, removeX, removeY, removeSize, removeSize);
+            boolean hoveredRow = isInside(mouseX, mouseY, rowX, rowY, rowW, rowH);
+            if (hoveredRow && !hoveredRemove) {
+                graphics.fill(rowX, rowY, rowX + rowW, rowY + rowH, HOVER_TINT);
                 hovered = stack;
             }
-            int iconX = textureX(672);
-            int iconY = rowY + Math.max(0, (this.rowHeight - this.iconSize) / 2);
+            int iconY = textureY(rowTopTexY + ICON_SLOT_OFFSET_Y);
             if (!stack.isEmpty()) {
-                renderScaledItem(graphics, stack, iconX, iconY);
-                drawFittedDark(graphics, stack.getHoverName().getString(), textureX(735), rowY + this.rowHeight / 2 - 5,
-                        textureWidth(270));
+                renderSlotItem(graphics, stack, iconX, iconY, iconSize);
+                drawFittedDark(graphics, stack.getHoverName().getString(), textX, centeredTextY(rowY, rowH), textW);
             } else {
-                drawFittedDark(graphics, this.selectedItems.get(i).toString(), textureX(735), rowY + this.rowHeight / 2 - 5,
-                        textureWidth(270));
+                drawFittedDark(graphics, this.selectedItems.get(i).toString(), textX, centeredTextY(rowY, rowH), textW);
             }
-            int removeX = textureX(1023);
-            int removeY = rowY + textureHeight(10);
-            if (isInside(mouseX, mouseY, removeX, removeY, this.removeButtonSize, this.removeButtonSize)) {
-                graphics.fill(removeX, removeY, removeX + this.removeButtonSize, removeY + this.removeButtonSize, 0x22FFFFFF);
+            if (hoveredRemove) {
+                graphics.fill(removeX + 1, removeY + 1, removeX + removeSize - 1, removeY + removeSize - 1, REMOVE_HOVER_TINT);
             }
-            drawCentered(graphics, "X", removeX + this.removeButtonSize / 2,
-                    removeY + (this.removeButtonSize - this.font.lineHeight) / 2,
-                    DANGER_TEXT_COLOR);
+            drawCentered(graphics, "X", removeX + removeSize / 2,
+                    centeredTextY(removeY, removeSize), DANGER_TEXT_COLOR);
         }
         if (this.selectedItems.isEmpty()) {
-            drawCenteredDark(graphics, "No items", textureX(888), textureY(720));
+            drawCentered(graphics, "No items",
+                    rowX + rowW / 2, textureY(152), MUTED_TEXT_COLOR);
         }
-        if (!hovered.isEmpty()) {
-            graphics.renderTooltip(this.font, hovered, mouseX, mouseY);
+        return hovered;
+    }
+
+    private void renderScrollbar(GuiGraphics graphics, int trackTexX, int totalItems, int scrollOffset,
+                                 int maxScroll, int mouseX, int mouseY, boolean dragging) {
+        int trackX = textureX(trackTexX);
+        int trackY = textureY(SCROLL_TRACK_Y);
+        int trackW = Math.max(3, textureWidth(SCROLL_TRACK_WIDTH));
+        int trackH = textureHeight(SCROLL_TRACK_HEIGHT);
+
+        int thumbH = maxScroll <= 0
+                ? trackH
+                : Math.max(Math.max(12, textureHeight(18)), trackH * VISIBLE_ROWS / Math.max(VISIBLE_ROWS, totalItems));
+        int thumbTravel = Math.max(0, trackH - thumbH);
+        int thumbY = maxScroll <= 0 ? trackY : trackY + scrollOffset * thumbTravel / maxScroll;
+
+        boolean hovered = dragging || isInside(mouseX, mouseY, trackX, thumbY, trackW, thumbH);
+        int fill = hovered ? SCROLL_THUMB_HOVER : SCROLL_THUMB_FILL;
+
+        graphics.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, fill);
+        graphics.fill(trackX, thumbY, trackX + 1, thumbY + thumbH, SCROLL_THUMB_HIGHLIGHT);
+        graphics.fill(trackX + trackW - 1, thumbY, trackX + trackW, thumbY + thumbH, SCROLL_THUMB_SHADE);
+
+        int topHighlightY = thumbY > trackY ? thumbY + 1 : thumbY;
+        int bottomShadeY = thumbY + thumbH < trackY + trackH ? thumbY + thumbH - 2 : thumbY + thumbH - 1;
+        graphics.fill(trackX, topHighlightY, trackX + trackW - 1, topHighlightY + 1, SCROLL_THUMB_HIGHLIGHT);
+        graphics.fill(trackX + 1, bottomShadeY, trackX + trackW, bottomShadeY + 1, SCROLL_THUMB_SHADE);
+
+        if (thumbY > trackY) {
+            graphics.fill(trackX, thumbY, trackX + trackW, thumbY + 1, SCROLL_THUMB_CAP);
+        }
+        if (thumbY + thumbH < trackY + trackH) {
+            graphics.fill(trackX, thumbY + thumbH - 1, trackX + trackW, thumbY + thumbH, SCROLL_THUMB_CAP);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (isInside(mouseX, mouseY, this.menuNameX, this.menuNameY - 8, this.menuNameWidth, 26)) {
+        if (button == 0 && isInside(mouseX, mouseY,
+                textureX(MENU_NAME_BOX_X), textureY(MENU_NAME_BOX_Y),
+                textureWidth(MENU_NAME_BOX_WIDTH), textureHeight(MENU_NAME_BOX_HEIGHT))) {
             this.menuNameBox.setFocused(true);
             this.searchBox.setFocused(false);
             this.setFocused(this.menuNameBox);
             return true;
         }
-        if (this.searchBox.mouseClicked(mouseX, mouseY, button)) {
+        if (button == 0 && isInside(mouseX, mouseY,
+                textureX(SEARCH_ICON_BOX_X), textureY(SEARCH_BAR_Y),
+                textureWidth(SEARCH_INPUT_X + SEARCH_INPUT_WIDTH - SEARCH_ICON_BOX_X),
+                textureHeight(SEARCH_BAR_HEIGHT))) {
             this.menuNameBox.setFocused(false);
+            this.searchBox.setFocused(true);
             this.setFocused(this.searchBox);
             return true;
         }
-        if (isInside(mouseX, mouseY, this.categoryLeftX, this.categoryButtonY, this.categoryButtonSize, this.categoryButtonSize)) {
+
+        // Clicking elsewhere clears text field focus
+        this.menuNameBox.setFocused(false);
+        this.searchBox.setFocused(false);
+        this.setFocused(null);
+
+        if (button == 0 && isInside(mouseX, mouseY,
+                textureX(LEFT_SCROLL_X - 1), textureY(SCROLL_TRACK_Y),
+                textureWidth(SCROLL_TRACK_WIDTH + 2), textureHeight(SCROLL_TRACK_HEIGHT))) {
+            this.draggingScrollbar = 1;
+            updateScrollFromMouse(mouseY, true);
+            return true;
+        }
+        if (button == 0 && isInside(mouseX, mouseY,
+                textureX(RIGHT_SCROLL_X - 1), textureY(SCROLL_TRACK_Y),
+                textureWidth(SCROLL_TRACK_WIDTH + 2), textureHeight(SCROLL_TRACK_HEIGHT))) {
+            this.draggingScrollbar = 2;
+            updateScrollFromMouse(mouseY, false);
+            return true;
+        }
+        if (isInside(mouseX, mouseY, textureX(CATEGORY_LEFT_X), textureY(CATEGORY_Y),
+                textureWidth(CATEGORY_BUTTON_SIZE), textureHeight(CATEGORY_BUTTON_SIZE))) {
             cycleCategory(-1);
             return true;
         }
-        if (isInside(mouseX, mouseY, this.categoryRightX, this.categoryButtonY, this.categoryButtonSize, this.categoryButtonSize)) {
+        if (isInside(mouseX, mouseY, textureX(CATEGORY_RIGHT_X), textureY(CATEGORY_Y),
+                textureWidth(CATEGORY_BUTTON_SIZE), textureHeight(CATEGORY_BUTTON_SIZE))) {
             cycleCategory(1);
             return true;
         }
-        if (isInside(mouseX, mouseY, this.saveX, this.saveY, this.actionWidth, this.actionHeight)) {
+        if (isInside(mouseX, mouseY, textureX(SAVE_X), textureY(ACTION_Y),
+                textureWidth(ACTION_WIDTH), textureHeight(ACTION_HEIGHT))) {
             saveMenu();
             this.onClose();
             return true;
         }
-        if (isInside(mouseX, mouseY, this.cancelX, this.cancelY, this.actionWidth, this.actionHeight)) {
+        if (isInside(mouseX, mouseY, textureX(CANCEL_X), textureY(ACTION_Y),
+                textureWidth(ACTION_WIDTH), textureHeight(ACTION_HEIGHT))) {
             this.onClose();
             return true;
         }
@@ -320,10 +431,54 @@ public class MenuItemEditorScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (this.draggingScrollbar == 1) {
+            updateScrollFromMouse(mouseY, true);
+            return true;
+        }
+        if (this.draggingScrollbar == 2) {
+            updateScrollFromMouse(mouseY, false);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (this.draggingScrollbar != 0) {
+            this.draggingScrollbar = 0;
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    private void updateScrollFromMouse(double mouseY, boolean foodList) {
+        int maxScroll = foodList ? getMaxFoodScroll() : getMaxSelectedScroll();
+        if (maxScroll <= 0) {
+            return;
+        }
+        int trackY = textureY(SCROLL_TRACK_Y);
+        int trackH = Math.max(1, textureHeight(SCROLL_TRACK_HEIGHT));
+        double fraction = Mth.clamp((mouseY - trackY) / trackH, 0.0D, 1.0D);
+        int offset = Mth.clamp((int) Math.round(fraction * maxScroll), 0, maxScroll);
+        if (foodList) {
+            this.foodScrollOffset = offset;
+        } else {
+            this.selectedScrollOffset = offset;
+        }
+    }
+
+    @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (this.menuNameBox.isFocused() && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER
                 || keyCode == GLFW.GLFW_KEY_ESCAPE)) {
             this.menuNameBox.setFocused(false);
+            this.setFocused(null);
+            return true;
+        }
+        if (this.searchBox.isFocused() && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER
+                || keyCode == GLFW.GLFW_KEY_ESCAPE)) {
+            this.searchBox.setFocused(false);
             this.setFocused(null);
             return true;
         }
@@ -349,11 +504,13 @@ public class MenuItemEditorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (isInside(mouseX, mouseY, textureX(115), textureY(406), textureWidth(500), textureHeight(620))) {
+        if (isInside(mouseX, mouseY, textureX(LEFT_PANE_X), textureY(PANE_Y),
+                textureWidth(PANE_WIDTH), textureHeight(PANE_HEIGHT))) {
             this.foodScrollOffset = scroll(this.foodScrollOffset, getMaxFoodScroll(), delta);
             return true;
         }
-        if (isInside(mouseX, mouseY, textureX(636), textureY(406), textureWidth(500), textureHeight(620))) {
+        if (isInside(mouseX, mouseY, textureX(RIGHT_PANE_X), textureY(PANE_Y),
+                textureWidth(PANE_WIDTH), textureHeight(PANE_HEIGHT))) {
             this.selectedScrollOffset = scroll(this.selectedScrollOffset, getMaxSelectedScroll(), delta);
             return true;
         }
@@ -361,13 +518,16 @@ public class MenuItemEditorScreen extends Screen {
     }
 
     private boolean handleFoodCatalogClick(double mouseX, double mouseY) {
+        int rowX = textureX(FOOD_ROW_X);
+        int rowW = textureWidth(ROW_INNER_WIDTH);
+        int rowH = textureHeight(ROW_INNER_HEIGHT);
         for (int row = 0; row < VISIBLE_ROWS; row++) {
             int index = this.foodScrollOffset + row;
             if (index >= this.filteredFoods.size()) {
                 break;
             }
-            int rowY = this.foodListY + row * this.rowHeight;
-            if (isInside(mouseX, mouseY, this.foodListX, rowY, this.foodListWidth, this.rowHeight - 3)) {
+            int rowY = textureY(LIST_START_Y + row * ROW_STRIDE);
+            if (isInside(mouseX, mouseY, rowX, rowY, rowW, rowH)) {
                 ResourceLocation id = ForgeRegistries.ITEMS.getKey(this.filteredFoods.get(index).getItem());
                 if (id != null && !this.selectedItems.contains(id)) {
                     this.selectedItems.add(id);
@@ -380,15 +540,15 @@ public class MenuItemEditorScreen extends Screen {
     }
 
     private boolean handleSelectedItemsClick(double mouseX, double mouseY) {
+        int removeX = textureX(REMOVE_BUTTON_X);
+        int removeSize = textureWidth(REMOVE_BUTTON_SIZE);
         for (int row = 0; row < VISIBLE_ROWS; row++) {
             int index = this.selectedScrollOffset + row;
             if (index >= this.selectedItems.size()) {
                 break;
             }
-            int rowY = this.selectedListY + row * this.rowHeight;
-            int removeX = textureX(1023);
-            int removeY = rowY + textureHeight(10);
-            if (isInside(mouseX, mouseY, removeX, removeY, this.removeButtonSize, this.removeButtonSize)) {
+            int removeY = textureY(LIST_START_Y + row * ROW_STRIDE + REMOVE_BUTTON_OFFSET_Y);
+            if (isInside(mouseX, mouseY, removeX, removeY, removeSize, removeSize)) {
                 this.selectedItems.remove(index);
                 this.selectedScrollOffset = Math.min(this.selectedScrollOffset, getMaxSelectedScroll());
                 return true;
@@ -468,16 +628,17 @@ public class MenuItemEditorScreen extends Screen {
     }
 
     private void renderActionLabel(GuiGraphics graphics, int x, int y, int width, int height, String label, int mouseX, int mouseY) {
-        CodeGuiTheme.drawButton(graphics, x, y, width, height,
-                isInside(mouseX, mouseY, x, y, width, height), label.equals("Cancel"));
-        drawCenteredLight(graphics, label, x + width / 2, y + height / 2 - 4);
+        if (isInside(mouseX, mouseY, x, y, width, height)) {
+            graphics.fill(x + 2, y + 2, x + width - 2, y + height - 2, HOVER_TINT);
+        }
+        drawCenteredDark(graphics, label, x + width / 2, centeredTextY(y, height));
     }
 
-    private void renderArrowButton(GuiGraphics graphics, int x, int y, boolean right, int mouseX, int mouseY) {
-        CodeGuiTheme.drawButton(graphics, x, y, this.categoryButtonSize, this.categoryButtonSize,
-                isInside(mouseX, mouseY, x, y, this.categoryButtonSize, this.categoryButtonSize), false);
-        CodeGuiTheme.drawArrow(graphics, x + this.categoryButtonSize / 2, y + this.categoryButtonSize / 2,
-                right, CodeGuiTheme.LIGHT_TEXT);
+    private void renderArrowHover(GuiGraphics graphics, int x, int y, int mouseX, int mouseY) {
+        int size = textureWidth(CATEGORY_BUTTON_SIZE);
+        if (isInside(mouseX, mouseY, x, y, size, size)) {
+            graphics.fill(x + 2, y + 2, x + size - 2, y + size - 2, HOVER_TINT);
+        }
     }
 
     private void drawFittedDark(GuiGraphics graphics, String text, int x, int y, int maxWidth) {
@@ -491,27 +652,35 @@ public class MenuItemEditorScreen extends Screen {
         graphics.drawString(this.font, Component.literal(fitted), x, y, DARK_TEXT_COLOR, false);
     }
 
-    private void renderScaledItem(GuiGraphics graphics, ItemStack stack, int slotX, int slotY) {
-        int renderSize = Math.round(16 * ITEM_ICON_SCALE);
-        int itemX = slotX + (this.iconSize - renderSize) / 2;
-        int itemY = slotY + (this.iconSize - renderSize) / 2;
+    private void renderSlotItem(GuiGraphics graphics, ItemStack stack, int slotX, int slotY, int slotSize) {
+        if (slotSize == 16) {
+            graphics.renderItem(stack, slotX, slotY);
+            graphics.renderItemDecorations(this.font, stack, slotX, slotY);
+            return;
+        }
+        float scale = slotSize / 16.0F;
         graphics.pose().pushPose();
-        graphics.pose().translate(itemX, itemY, 0.0F);
-        graphics.pose().scale(ITEM_ICON_SCALE, ITEM_ICON_SCALE, 1.0F);
+        graphics.pose().translate(slotX, slotY, 0.0F);
+        graphics.pose().scale(scale, scale, 1.0F);
         graphics.renderItem(stack, 0, 0);
         graphics.renderItemDecorations(this.font, stack, 0, 0);
         graphics.pose().popPose();
     }
 
-    private void drawSearchIcon(GuiGraphics graphics, int x, int y, int size) {
-        CodeGuiTheme.drawMagnifier(graphics, x, y, size);
+    private void drawSearchIcon(GuiGraphics graphics, int x, int y, int width, int height) {
+        graphics.blit(SEARCH_ICON, x, y, width, height, 0.0F, 0.0F,
+                SEARCH_ICON_TEXTURE_SIZE, SEARCH_ICON_TEXTURE_SIZE,
+                SEARCH_ICON_TEXTURE_SIZE, SEARCH_ICON_TEXTURE_SIZE);
     }
 
-    private void drawEditableCenteredDark(GuiGraphics graphics, EditBox box, int centerX, int y) {
+    private void drawEditableCenteredDark(GuiGraphics graphics, EditBox box, int centerX, int y, int maxWidth) {
         String value = box.getValue();
         String text = value.isEmpty() && !box.isFocused() ? "Menu Name" : value;
         if (box.isFocused() && (System.currentTimeMillis() / 500L) % 2L == 0L) {
             text += "_";
+        }
+        if (this.font.width(text) > maxWidth) {
+            text = this.font.plainSubstrByWidth(text, Math.max(0, maxWidth - this.font.width("..."))) + "...";
         }
         drawCentered(graphics, text, centerX, y, value.isEmpty() ? MUTED_TEXT_COLOR : DARK_TEXT_COLOR);
     }
@@ -528,9 +697,8 @@ public class MenuItemEditorScreen extends Screen {
         graphics.drawString(this.font, Component.literal(text), x, y, value.isEmpty() ? MUTED_TEXT_COLOR : DARK_TEXT_COLOR, false);
     }
 
-    private void drawCenteredLight(GuiGraphics graphics, String text, int centerX, int y) {
-        graphics.drawString(this.font, Component.literal(text), centerX - this.font.width(text) / 2, y,
-                LIGHT_TEXT_COLOR, false);
+    private int centeredTextY(int boxY, int boxHeight) {
+        return boxY + (boxHeight - this.font.lineHeight) / 2 + 1;
     }
 
     private void drawCenteredDark(GuiGraphics graphics, String text, int centerX, int y) {

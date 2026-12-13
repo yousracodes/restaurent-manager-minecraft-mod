@@ -20,6 +20,17 @@ final class SeatingOutlineRenderType extends RenderType {
                     .setCullState(NO_CULL)
                     .createCompositeState(false));
 
+    static final RenderType TRANSLUCENT_BOX = create("restaurantmanager_restricted_box",
+            DefaultVertexFormat.POSITION_COLOR, VertexFormat.Mode.QUADS, 4096, false, true,
+            CompositeState.builder()
+                    .setShaderState(POSITION_COLOR_SHADER)
+                    .setLayeringState(VIEW_OFFSET_Z_LAYERING)
+                    .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                    .setOutputState(TRANSLUCENT_TARGET)
+                    .setWriteMaskState(COLOR_WRITE)
+                    .setCullState(NO_CULL)
+                    .createCompositeState(false));
+
     private SeatingOutlineRenderType() {
         super("restaurantmanager_seating_outlines", DefaultVertexFormat.POSITION_COLOR_NORMAL,
                 VertexFormat.Mode.LINES, 4096, false, false, () -> {}, () -> {});

@@ -1,5 +1,6 @@
 package com.restaurantmanager.entity;
 
+import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.seating.SeatingMarkSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -85,6 +86,15 @@ public class CustomerNavigation extends GroundPathNavigation {
                     if (marks.isSeat(pos) || marks.isTable(pos)
                             || marks.isSeat(pos.below()) || marks.isTable(pos.below())) {
                         return BlockPathTypes.BLOCKED;
+                    }
+                    if (mob instanceof CustomerEntity customer) {
+                        Restaurant owner = customer.getAssignedRestaurant(serverLevel);
+                        if (owner != null && (owner.isPositionRestricted(pos)
+                                || owner.isPositionRestricted(pos.above()))) {
+                            return owner.isPositionRestricted(mob.blockPosition())
+                                    ? BlockPathTypes.DANGER_OTHER
+                                    : BlockPathTypes.BLOCKED;
+                        }
                     }
                 }
                 BlockPathTypes type = super.getBlockPathType(blocks, x, y, z);

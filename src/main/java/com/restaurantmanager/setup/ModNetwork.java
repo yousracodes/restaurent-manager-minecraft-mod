@@ -9,6 +9,8 @@ import com.restaurantmanager.network.packet.ApplyRestaurantMenuItemPacket;
 import com.restaurantmanager.network.packet.RenameRestaurantPacket;
 import com.restaurantmanager.network.packet.RemoveRestaurantMenuPacket;
 import com.restaurantmanager.network.packet.RequestRestaurantMenuPacket;
+import com.restaurantmanager.network.packet.RestaurantSetupActionPacket;
+import com.restaurantmanager.network.packet.RestrictedAreasPacket;
 import com.restaurantmanager.network.packet.SaveMenuItemPacket;
 import com.restaurantmanager.network.packet.SaveRestaurantMenuPacket;
 import com.restaurantmanager.network.packet.ServeCustomerPacket;
@@ -23,7 +25,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import com.restaurantmanager.RestaurantManagerMod;
 
 public class ModNetwork {
-    private static final String PROTOCOL_VERSION = "2";
+    private static final String PROTOCOL_VERSION = "4";
     public static SimpleChannel CHANNEL;
     private static int packetId = 0;
 
@@ -143,6 +145,22 @@ public class ModNetwork {
                 SeatingOutlinesPacket::encode,
                 SeatingOutlinesPacket::decode,
                 SeatingOutlinesPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+        CHANNEL.registerMessage(
+                nextId(),
+                RestaurantSetupActionPacket.class,
+                RestaurantSetupActionPacket::encode,
+                RestaurantSetupActionPacket::decode,
+                RestaurantSetupActionPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER)
+        );
+        CHANNEL.registerMessage(
+                nextId(),
+                RestrictedAreasPacket.class,
+                RestrictedAreasPacket::encode,
+                RestrictedAreasPacket::decode,
+                RestrictedAreasPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT)
         );
     }

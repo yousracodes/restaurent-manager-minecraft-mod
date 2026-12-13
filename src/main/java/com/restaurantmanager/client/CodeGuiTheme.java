@@ -71,6 +71,35 @@ final class CodeGuiTheme {
         graphics.fill(x + 2, y + 2, x + size - 2, y + size - 2, SLOT);
     }
 
+    static void drawIconBadge(GuiGraphics graphics, int x, int y, int size) {
+        if (size < 6) {
+            return;
+        }
+        int border = 0xFFB89B6E;
+        int inner = 0xFFE5CE9E;
+        int highlight = 0xFFF7E6BC;
+        int bottomShadow = 0xFFCDB281;
+        // Soft chamfered medallion frame that reads as an icon badge rather than an inventory slot
+        graphics.fill(x + 1, y, x + size - 1, y + size, border);
+        graphics.fill(x, y + 1, x + size, y + size - 1, border);
+        graphics.fill(x + 1, y + 1, x + size - 1, y + size - 1, inner);
+        graphics.fill(x + 2, y + 1, x + size - 2, y + 2, highlight);
+        graphics.fill(x + 2, y + size - 2, x + size - 2, y + size - 1, bottomShadow);
+    }
+
+    static void drawWoodIconBadge(GuiGraphics graphics, int x, int y, int size) {
+        if (size < 6) {
+            return;
+        }
+        int border = WOOD_DARK;
+        int inner = 0xFF6B3A1D;
+        int highlight = 0xFF9E5D30;
+        graphics.fill(x + 1, y, x + size - 1, y + size, border);
+        graphics.fill(x, y + 1, x + size, y + size - 1, border);
+        graphics.fill(x + 1, y + 1, x + size - 1, y + size - 1, inner);
+        graphics.fill(x + 2, y + size - 2, x + size - 2, y + size - 1, highlight);
+    }
+
     static void drawButton(GuiGraphics graphics, int x, int y, int width, int height,
                            boolean hovered, boolean danger) {
         int base = danger ? 0xFF873A2E : 0xFF6C492D;

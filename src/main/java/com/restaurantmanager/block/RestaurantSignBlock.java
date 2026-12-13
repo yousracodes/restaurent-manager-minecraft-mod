@@ -4,7 +4,10 @@ import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantDetector;
 import com.restaurantmanager.restaurant.RestaurantMenu;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.item.RestaurantAreaToolItem;
 import com.restaurantmanager.item.RestaurantMenuItem;
+import com.restaurantmanager.item.RestaurantServiceBlockItem;
+import com.restaurantmanager.item.TableLinkToolItem;
 import com.restaurantmanager.network.ModNetwork;
 import com.restaurantmanager.network.packet.OpenRestaurantManagementPacket;
 import com.restaurantmanager.setup.ModItems;
@@ -60,6 +63,16 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
                 UUID itemRestaurantId = getRestaurantId(stack).orElse(null);
                 Restaurant detectedRestaurant = detected.get();
                 Optional<Restaurant> savedRestaurant = itemRestaurantId == null ? Optional.empty() : manager.findById(itemRestaurantId);
+                if (savedRestaurant.filter(Restaurant::isActive)
+                        .filter(saved -> !saved.getSignPos().equals(pos)).isPresent()) {
+                    player.sendSystemMessage(Component.literal("This Restaurant Sign is already active elsewhere."));
+                    return;
+                }
+                if (savedRestaurant.filter(Restaurant::hasOwner)
+                        .filter(saved -> !saved.isOwner(player.getUUID())).isPresent()) {
+                    player.sendSystemMessage(Component.literal("Only the restaurant owner can reactivate this sign."));
+                    return;
+                }
                 if (manager.overlaps(detectedRestaurant.getBounds(), itemRestaurantId)) {
                     player.sendSystemMessage(Component.literal("Restaurant overlaps another active restaurant. Move the sign or resize the room."));
                     setSignRestaurantId(level, pos, itemRestaurantId);
@@ -69,9 +82,6 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
                 Restaurant value = savedRestaurant.orElse(detectedRestaurant);
                 if (savedRestaurant.isPresent()) {
                     value.updateAnchor(pos, detectedRestaurant.getBounds());
-                    if (!player.getUUID().equals(value.getOwnerUuid())) {
-                        value.setIdentity(value.getName(), player.getUUID(), player.getName().getString());
-                    }
                     manager.setDirty();
                 } else {
                     manager.addRestaurant(value);
@@ -84,11 +94,7 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
                 }
                 player.sendSystemMessage(Component.literal(createDetectionMessage(value)));
             } else {
-                getRestaurantId(stack).ifPresent(id -> setSignRestaurantId(level, pos, id));
-                player.sendSystemMessage(Component.literal("No restaurant detected. Place the sign facing away from a closed room with at least a 3x3x3 air interior behind it."));
-                for (String line : RestaurantDetector.debugDetection(serverLevel, pos)) {
-                    player.sendSystemMessage(Component.literal(line));
-                }
+                registerManualRestaurant(serverLevel, pos, stack, player, manager);
             }
         }
     }
@@ -96,6 +102,102 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
         ItemStack held = player.getItemInHand(hand);
+        if (held.getItem() instanceof TableLinkToolItem) {
+            if (level.isClientSide()) {
+                return InteractionResult.SUCCESS;
+            }
+            if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                if (player.isShiftKeyDown()) {
+                    TableLinkToolItem.clearRestaurantSelection(held);
+                    serverPlayer.displayClientMessage(Component.literal("Seating-tool restaurant selection cleared."), true);
+                    return InteractionResult.CONSUME;
+                }
+
+                RestaurantManager manager = RestaurantManager.get(serverLevel);
+                Restaurant restaurant = manager.findBySignPos(pos)
+                        .orElseGet(() -> createManualRestaurantAt(serverLevel, pos, serverPlayer, manager));
+                if (!restaurant.isOwner(player.getUUID())) {
+                    serverPlayer.displayClientMessage(
+                            Component.literal("Only the restaurant owner can select this sign."), true);
+                    return InteractionResult.CONSUME;
+                }
+                if (!restaurant.hasOwner()) {
+                    restaurant.setIdentity(restaurant.getName(), player.getUUID(), player.getName().getString());
+                    manager.setDirty();
+                }
+                setSignRestaurantId(level, pos, restaurant.getId());
+                TableLinkToolItem.selectRestaurant(held, restaurant, level);
+                serverPlayer.displayClientMessage(
+                        Component.literal("Selected " + restaurant.getName() + ". Click a chair, then its table."),
+                        true);
+            }
+            return InteractionResult.CONSUME;
+        }
+
+        if (held.getItem() instanceof RestaurantAreaToolItem) {
+            if (level.isClientSide()) {
+                return InteractionResult.SUCCESS;
+            }
+            if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                if (player.isShiftKeyDown()) {
+                    RestaurantAreaToolItem.clearRestaurantSelection(held);
+                    serverPlayer.displayClientMessage(Component.literal("Area-tool restaurant selection cleared."), true);
+                    return InteractionResult.CONSUME;
+                }
+
+                RestaurantManager manager = RestaurantManager.get(serverLevel);
+                Restaurant restaurant = manager.findBySignPos(pos)
+                        .orElseGet(() -> createManualRestaurantAt(serverLevel, pos, serverPlayer, manager));
+                if (!restaurant.isOwner(player.getUUID())) {
+                    serverPlayer.displayClientMessage(
+                            Component.literal("Only the restaurant owner can select this sign."), true);
+                    return InteractionResult.CONSUME;
+                }
+                if (!restaurant.hasOwner()) {
+                    restaurant.setIdentity(restaurant.getName(), player.getUUID(), player.getName().getString());
+                    manager.setDirty();
+                }
+                setSignRestaurantId(level, pos, restaurant.getId());
+                RestaurantAreaToolItem.selectRestaurant(held, restaurant, level);
+                serverPlayer.displayClientMessage(
+                        Component.literal("Selected " + restaurant.getName() + ". Click two corners to define a restricted area."),
+                        true);
+            }
+            return InteractionResult.CONSUME;
+        }
+
+        if (held.getItem() instanceof RestaurantServiceBlockItem) {
+            if (level.isClientSide()) {
+                return InteractionResult.SUCCESS;
+            }
+            if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                if (player.isShiftKeyDown()) {
+                    RestaurantServiceBlockItem.clearRestaurantSelection(held);
+                    serverPlayer.displayClientMessage(Component.literal("Restaurant selection cleared."), true);
+                    return InteractionResult.CONSUME;
+                }
+
+                RestaurantManager manager = RestaurantManager.get(serverLevel);
+                Restaurant restaurant = manager.findBySignPos(pos)
+                        .orElseGet(() -> createManualRestaurantAt(serverLevel, pos, serverPlayer, manager));
+                if (!restaurant.isOwner(player.getUUID())) {
+                    serverPlayer.displayClientMessage(
+                            Component.literal("Only the restaurant owner can select this sign."), true);
+                    return InteractionResult.CONSUME;
+                }
+                if (!restaurant.hasOwner()) {
+                    restaurant.setIdentity(restaurant.getName(), player.getUUID(), player.getName().getString());
+                    manager.setDirty();
+                }
+                setSignRestaurantId(level, pos, restaurant.getId());
+                RestaurantServiceBlockItem.selectRestaurant(held, restaurant, level);
+                serverPlayer.displayClientMessage(
+                        Component.literal("Selected " + restaurant.getName() + ". Place or click a matching service block."),
+                        true);
+            }
+            return InteractionResult.CONSUME;
+        }
+
         if (!player.isShiftKeyDown() && held.is(ModItems.RESTAURANT_MENU.get())) {
             if (level.isClientSide()) {
                 return InteractionResult.SUCCESS;
@@ -133,7 +235,8 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
             if (restaurant.isPresent()) {
                 ModNetwork.CHANNEL.send(
                         PacketDistributor.PLAYER.with(() -> serverPlayer),
-                        new OpenRestaurantManagementPacket(pos, restaurant.get())
+                        new OpenRestaurantManagementPacket(pos, restaurant.get(), serverLevel,
+                                serverPlayer.getUUID(), false, "", true)
                 );
             } else {
                 serverPlayer.sendSystemMessage(Component.literal("No registered restaurant found for this sign."));
@@ -178,7 +281,51 @@ public class RestaurantSignBlock extends Block implements EntityBlock {
                 + (int) bounds.minX + ", " + (int) bounds.minY + ", " + (int) bounds.minZ
                 + " to "
                 + ((int) bounds.maxX - 1) + ", " + ((int) bounds.maxY - 1) + ", " + ((int) bounds.maxZ - 1)
-                + ".";
+                + ". You can also select this sign with service blocks or tools to add manual/outdoor setups.";
+    }
+
+    private static void registerManualRestaurant(ServerLevel level, BlockPos pos, ItemStack stack,
+                                                 ServerPlayer player, RestaurantManager manager) {
+        UUID itemRestaurantId = getRestaurantId(stack).orElse(null);
+        Restaurant restaurant = itemRestaurantId == null ? null : manager.findById(itemRestaurantId).orElse(null);
+
+        if (restaurant != null && restaurant.isActive() && !restaurant.getSignPos().equals(pos)) {
+            player.sendSystemMessage(Component.literal(
+                    "This Restaurant Sign is already active at " + formatPos(restaurant.getSignPos()) + "."));
+            return;
+        }
+        if (restaurant != null && !restaurant.isOwner(player.getUUID())) {
+            player.sendSystemMessage(Component.literal("Only the restaurant owner can reactivate this sign."));
+            return;
+        }
+
+        if (restaurant == null) {
+            restaurant = Restaurant.createManual(pos, player.getUUID(), player.getName().getString());
+            manager.addRestaurant(restaurant);
+        } else {
+            restaurant.updateManualAnchor(pos);
+            if (!restaurant.hasOwner()) {
+                restaurant.setIdentity(restaurant.getName(), player.getUUID(), player.getName().getString());
+            }
+            manager.setDirty();
+        }
+
+        setSignRestaurantId(level, pos, restaurant.getId());
+        player.sendSystemMessage(Component.literal(
+                "No enclosed room detected. Manual restaurant draft created and kept closed. "
+                        + "Right-click this sign with a Cash Register or Door Bell to select it."));
+    }
+
+    private static Restaurant createManualRestaurantAt(ServerLevel level, BlockPos pos, ServerPlayer player,
+                                                       RestaurantManager manager) {
+        Restaurant restaurant = Restaurant.createManual(pos, player.getUUID(), player.getName().getString());
+        manager.addRestaurant(restaurant);
+        setSignRestaurantId(level, pos, restaurant.getId());
+        return restaurant;
+    }
+
+    private static String formatPos(BlockPos pos) {
+        return pos.getX() + " " + pos.getY() + " " + pos.getZ();
     }
 
     private static Optional<UUID> getRestaurantId(ItemStack stack) {

@@ -1,17 +1,19 @@
 package com.restaurantmanager.network.packet;
 
-import com.restaurantmanager.entity.CustomerEntity;
+import com.restaurantmanager.entity.CustomerLifecycle;
+import com.restaurantmanager.network.ModNetwork;
 import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantManager;
-import com.restaurantmanager.setup.ModEntities;
+import com.restaurantmanager.restaurant.RestaurantCapabilities;
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
+import com.restaurantmanager.restaurant.RestaurantSetupStatus;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.phys.AABB;
 import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.PacketDistributor;
 
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -53,28 +55,41 @@ public class ToggleRestaurantOpenPacket {
             }
 
             Restaurant value = restaurant.get();
-            value.setOpen(packet.open);
-            int leavingCustomers = packet.open ? 0 : makeAssignedCustomersLeave(level, value);
+            if (!value.isOwner(player.getUUID())) {
+                player.displayClientMessage(Component.literal("Only the restaurant owner can change its setup."), true);
+                ModNetwork.CHANNEL.send(
+                        PacketDistributor.PLAYER.with(() -> player),
+                        new OpenRestaurantManagementPacket(packet.signPos, value, level, player.getUUID(),
+                                false, "Only the restaurant owner can change its setup.", false)
+                );
+                return;
+            }
+            if (packet.open) {
+                RestaurantSetupStatus status = RestaurantSetupStatus.inspect(value, level);
+                RestaurantCapabilities capabilities = RestaurantCustomerAccess.inspect(value, level).capabilities();
+                if (!capabilities.canOpen()) {
+                    String reason = status.readinessSummary();
+                    player.displayClientMessage(Component.literal(reason), true);
+                    ModNetwork.CHANNEL.send(
+                            PacketDistributor.PLAYER.with(() -> player),
+                            new OpenRestaurantManagementPacket(packet.signPos, value, level, player.getUUID(),
+                                    true, reason, false)
+                    );
+                    return;
+                }
+                value.setOpen(true);
+                manager.setDirty();
+                player.displayClientMessage(Component.literal(status.readinessSummary()), true);
+                player.sendSystemMessage(Component.literal("\"" + value.getName() + "\" restaurant is opened."));
+                return;
+            }
+            value.setOpen(false);
+            int leavingCustomers = CustomerLifecycle.makeRestaurantCustomersLeave(level, value.getId());
             manager.setDirty();
-            player.sendSystemMessage(Component.literal("\"" + value.getName() + "\" restaurant is "
-                    + (packet.open ? "opened." : "closed. " + leavingCustomers + " customer(s) leaving.")));
+            player.sendSystemMessage(Component.literal("\"" + value.getName() + "\" restaurant is closed. "
+                    + leavingCustomers + " customer(s) leaving."));
         });
         context.setPacketHandled(true);
     }
 
-    private static int makeAssignedCustomersLeave(ServerLevel level, Restaurant restaurant) {
-        AABB searchBounds = restaurant.getBounds().inflate(128.0);
-        int count = 0;
-        for (EntityType<? extends CustomerEntity> customerType : ModEntities.customerTypes()) {
-            for (CustomerEntity customer : level.getEntities(
-                    customerType,
-                    searchBounds,
-                    customer -> restaurant.getId().equals(customer.getRestaurantId())
-            )) {
-                customer.leaveBecauseRestaurantClosed();
-                count++;
-            }
-        }
-        return count;
-    }
 }

@@ -9,8 +9,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.resources.ResourceLocation;
 
 public class RestaurantMenuManagerScreen extends Screen {
     private static final int PRIMARY_TEXT = 0xFF2B2118;
@@ -31,6 +30,14 @@ public class RestaurantMenuManagerScreen extends Screen {
     private static final int BACK_BUTTON_Y = 840;
     private static final int BACK_BUTTON_WIDTH = 179;
     private static final int BACK_BUTTON_HEIGHT = 78;
+
+    private static final ResourceLocation MAIN_DISH_ICON = icon("category_main_dish");
+    private static final ResourceLocation DRINK_ICON = icon("category_drink");
+    private static final ResourceLocation DESSERT_ICON = icon("category_dessert");
+    private static final ResourceLocation BREAKFAST_ICON = icon("category_breakfast");
+    private static final ResourceLocation APPETIZER_ICON = icon("category_appetizer");
+    private static final ResourceLocation SPECIAL_ICON = icon("category_special");
+    private static final ResourceLocation REMOVE_ICON = icon("remove");
 
     private final RestaurantManagementScreen parent;
     private final BlockPos signPos;
@@ -89,12 +96,13 @@ public class RestaurantMenuManagerScreen extends Screen {
                         y + height - textureHeight(14), 0x24FFFFFF);
             }
 
-            int slotSize = Math.max(18, Math.min(28, height - 6));
+            int slotSize = Math.max(20, Math.min(24, height - 6));
             int slotX = x + textureWidth(38);
             int slotY = y + (height - slotSize) / 2;
-            CodeGuiTheme.drawSlot(graphics, slotX, slotY, slotSize);
-            ItemStack icon = categoryIcon(category);
-            graphics.renderItem(icon, slotX + (slotSize - 16) / 2, slotY + (slotSize - 16) / 2);
+            CodeGuiTheme.drawIconBadge(graphics, slotX, slotY, slotSize);
+            graphics.blit(categoryIcon(category),
+                    slotX + (slotSize - 16) / 2, slotY + (slotSize - 16) / 2,
+                    0, 0, 16, 16, 16, 16);
 
             int textX = x + textureWidth(CARD_TEXT_INSET);
             int textY = y + textureHeight(27);
@@ -114,13 +122,12 @@ public class RestaurantMenuManagerScreen extends Screen {
 
     private void drawRemoveButton(GuiGraphics graphics, MenuCategory category, int mouseX, int mouseY) {
         int index = category.ordinal();
-        int x = textureX(CARD_X[index] + REMOVE_BUTTON_X_OFFSET);
-        int size = textureWidth(REMOVE_BUTTON_SIZE);
+        int size = removeButtonSize();
+        int x = removeButtonX(index, size);
         int y = removeButtonY(index, size);
         boolean hovered = isInside(mouseX, mouseY, x, y, size, size);
         CodeGuiTheme.drawButton(graphics, x, y, size, size, hovered, true);
-        drawCenteredCrispString(graphics, "X", x + size / 2,
-                y + Math.max(0, (size - this.font.lineHeight) / 2), CodeGuiTheme.LIGHT_TEXT);
+        graphics.blit(REMOVE_ICON, x + (size - 10) / 2, y + (size - 10) / 2, 0, 0, 10, 10, 10, 10);
     }
 
     private void drawBackButton(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -190,15 +197,25 @@ public class RestaurantMenuManagerScreen extends Screen {
 
     private MenuCategory getRemoveCategory(double mouseX, double mouseY) {
         MenuCategory[] categories = MenuCategory.values();
+        int size = removeButtonSize();
         for (int i = 0; i < categories.length; i++) {
-            int x = textureX(CARD_X[i] + REMOVE_BUTTON_X_OFFSET);
-            int size = textureWidth(REMOVE_BUTTON_SIZE);
+            int x = removeButtonX(i, size);
             int y = removeButtonY(i, size);
             if (isInside(mouseX, mouseY, x, y, size, size)) {
                 return categories[i];
             }
         }
         return null;
+    }
+
+    private int removeButtonSize() {
+        return Math.max(14, textureWidth(REMOVE_BUTTON_SIZE));
+    }
+
+    private int removeButtonX(int cardIndex, int buttonSize) {
+        int cardX = textureX(CARD_X[cardIndex]);
+        int cardWidth = textureWidth(CARD_WIDTH);
+        return Math.min(textureX(CARD_X[cardIndex] + REMOVE_BUTTON_X_OFFSET), cardX + cardWidth - buttonSize - 5);
     }
 
     private int removeButtonY(int cardIndex, int buttonSize) {
@@ -223,15 +240,19 @@ public class RestaurantMenuManagerScreen extends Screen {
         drawCrispString(graphics, fitted, x, y, color);
     }
 
-    private ItemStack categoryIcon(MenuCategory category) {
-        return new ItemStack(switch (category) {
-            case MAIN_DISH -> Items.COOKED_BEEF;
-            case DRINK -> Items.HONEY_BOTTLE;
-            case DESSERT -> Items.CAKE;
-            case BREAKFAST -> Items.BREAD;
-            case APPETIZER -> Items.BAKED_POTATO;
-            case SPECIAL -> Items.NETHER_STAR;
-        });
+    private ResourceLocation categoryIcon(MenuCategory category) {
+        return switch (category) {
+            case MAIN_DISH -> MAIN_DISH_ICON;
+            case DRINK -> DRINK_ICON;
+            case DESSERT -> DESSERT_ICON;
+            case BREAKFAST -> BREAKFAST_ICON;
+            case APPETIZER -> APPETIZER_ICON;
+            case SPECIAL -> SPECIAL_ICON;
+        };
+    }
+
+    private static ResourceLocation icon(String name) {
+        return new ResourceLocation("restaurantmanager", "textures/gui/icons/" + name + ".png");
     }
 
     private int textureX(int textureX) {

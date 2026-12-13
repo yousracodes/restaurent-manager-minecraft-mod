@@ -6,5 +6,6 @@
   "block.restaurantmanager.door_bell": "Door Bell",
   "item.restaurantmanager.restaurant_menu": "Restaurant Menu",
   "item.restaurantmanager.table_link_tool": "Chair/Table Link Tool",
+  "item.restaurantmanager.restaurant_area_tool": "Restaurant Area Tool",
   "item.restaurantmanager.takeout_package": "Takeout Package"
 }

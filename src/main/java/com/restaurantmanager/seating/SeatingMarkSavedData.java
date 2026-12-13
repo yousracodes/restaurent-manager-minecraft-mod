@@ -37,7 +37,7 @@ public class SeatingMarkSavedData extends SavedData {
         return level.getDataStorage().computeIfAbsent(tag -> load(tag, level.dimension()), SeatingMarkSavedData::new, KEY);
     }
 
-    private static SeatingMarkSavedData load(CompoundTag compound, ResourceKey<Level> fallbackDimension) {
+    static SeatingMarkSavedData load(CompoundTag compound, ResourceKey<Level> fallbackDimension) {
         SeatingMarkSavedData data = new SeatingMarkSavedData();
         ListTag list = compound.getList("marks", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -46,7 +46,8 @@ public class SeatingMarkSavedData extends SavedData {
             MarkType type = MarkType.valueOf(tag.getString("type"));
             ResourceKey<Level> dimension = readDimension(tag, fallbackDimension);
             Vec3 interactionPosition = new Vec3(tag.getDouble("x"), tag.getDouble("y"), tag.getDouble("z"));
-            data.putMark(new MarkedPoint(pos, dimension, type, interactionPosition));
+            UUID restaurantId = tag.hasUUID("restaurantId") ? tag.getUUID("restaurantId") : null;
+            data.putMark(new MarkedPoint(pos, dimension, type, interactionPosition, restaurantId));
             if (tag.hasUUID("occupiedBy")) {
                 UUID occupant = tag.getUUID("occupiedBy");
                 if (type == MarkType.SEAT) {
@@ -73,6 +74,14 @@ public class SeatingMarkSavedData extends SavedData {
     }
 
     public void mark(MarkedPoint point) {
+        MarkedPoint existing = marks.get(point.getPos());
+        if (existing != null && existing.getRestaurantId() != null && point.getRestaurantId() != null
+                && !existing.getRestaurantId().equals(point.getRestaurantId())) {
+            return;
+        }
+        if (point.getRestaurantId() == null && existing != null && existing.getRestaurantId() != null) {
+            point = point.withRestaurantId(existing.getRestaurantId());
+        }
         putMark(point);
         if (point.getType() != MarkType.SEAT) {
             occupiedSeats.remove(point.getPos());
@@ -139,6 +148,26 @@ public class SeatingMarkSavedData extends SavedData {
         return Optional.ofNullable(marks.get(pos));
     }
 
+    public Optional<UUID> getRestaurantId(BlockPos pos) {
+        return getPoint(pos).map(MarkedPoint::getRestaurantId);
+    }
+
+    public boolean claimRestaurant(BlockPos pos, UUID restaurantId) {
+        MarkedPoint point = marks.get(pos);
+        if (point == null || restaurantId == null) {
+            return false;
+        }
+        if (restaurantId.equals(point.getRestaurantId())) {
+            return true;
+        }
+        if (point.getRestaurantId() != null) {
+            return false;
+        }
+        putMark(point.withRestaurantId(restaurantId));
+        setDirty();
+        return true;
+    }
+
     public Collection<MarkedPoint> getAllPoints() {
         return List.copyOf(marks.values());
     }
@@ -187,6 +216,23 @@ public class SeatingMarkSavedData extends SavedData {
 
     public Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos center, double radius) {
         return findNearest(center, radius, point -> !isQueueSpotOccupied(point.getPos()), MarkType.QUEUE);
+    }
+
+    public Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos center, double radius,
+                                                               UUID restaurantId, boolean allowUnowned) {
+        return findNearestAvailableQueueSpot(center, radius, allowUnowned ? radius : 0.0, restaurantId, pos -> true);
+    }
+
+    public Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos center, double ownedRadius,
+                                                               double unownedRadius, UUID restaurantId,
+                                                               java.util.function.Predicate<MarkedPoint> extraFilter) {
+        double unownedRadiusSqr = unownedRadius * unownedRadius;
+        return findNearest(center, ownedRadius, point -> !isQueueSpotOccupied(point.getPos())
+                        && (extraFilter == null || extraFilter.test(point))
+                        && ((restaurantId != null && restaurantId.equals(point.getRestaurantId()))
+                        || (unownedRadius > 0.0 && point.getRestaurantId() == null
+                        && point.getPos().distSqr(center) <= unownedRadiusSqr)),
+                MarkType.QUEUE);
     }
 
     public Optional<MarkedPoint> findNearestAvailableCounter(BlockPos center, double radius) {
@@ -370,6 +416,9 @@ public class SeatingMarkSavedData extends SavedData {
             tag.putDouble("x", point.getInteractionPosition().x);
             tag.putDouble("y", point.getInteractionPosition().y);
             tag.putDouble("z", point.getInteractionPosition().z);
+            if (point.getRestaurantId() != null) {
+                tag.putUUID("restaurantId", point.getRestaurantId());
+            }
             UUID occupant = switch (point.getType()) {
                 case SEAT -> occupiedSeats.get(point.getPos());
                 case QUEUE -> occupiedQueueSpots.get(point.getPos());

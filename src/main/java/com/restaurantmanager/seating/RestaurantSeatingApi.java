@@ -24,12 +24,17 @@ public final class RestaurantSeatingApi {
     }
 
     public static void markSeat(BlockPos pos, Level level) {
+        markSeat(pos, null, level);
+    }
+
+    public static void markSeat(BlockPos pos, UUID restaurantId, Level level) {
         if (level instanceof ServerLevel serverLevel) {
             SeatingMarkSavedData.get(serverLevel).mark(new MarkedPoint(
                     pos,
                     level.dimension(),
                     MarkType.SEAT,
-                    computeSeatPosition(pos, level)
+                    computeSeatPosition(pos, level),
+                    restaurantId
             ));
         }
     }
@@ -41,7 +46,11 @@ public final class RestaurantSeatingApi {
     }
 
     public static void markTable(BlockPos pos, Level level) {
-        markPoint(pos, level, MarkType.TABLE, Vec3.atCenterOf(pos));
+        markTable(pos, null, level);
+    }
+
+    public static void markTable(BlockPos pos, UUID restaurantId, Level level) {
+        markPoint(pos, level, MarkType.TABLE, Vec3.atCenterOf(pos), restaurantId);
     }
 
     public static void unmarkTable(BlockPos pos, Level level) {
@@ -128,6 +137,10 @@ public final class RestaurantSeatingApi {
         markPoint(pos, level, MarkType.QUEUE, Vec3.atBottomCenterOf(pos));
     }
 
+    public static void markQueueSpot(BlockPos pos, UUID restaurantId, Level level) {
+        markPoint(pos, level, MarkType.QUEUE, Vec3.atBottomCenterOf(pos), restaurantId);
+    }
+
     public static void unmarkQueueSpot(BlockPos pos, Level level) {
         if (level instanceof ServerLevel serverLevel && SeatingMarkSavedData.get(serverLevel).isQueue(pos)) {
             SeatingMarkSavedData.get(serverLevel).unmark(pos);
@@ -135,16 +148,24 @@ public final class RestaurantSeatingApi {
     }
 
     public static void markCounter(BlockPos pos, Level level) {
+        markCounter(pos, (UUID) null, level);
+    }
+
+    public static void markCounter(BlockPos pos, UUID restaurantId, Level level) {
         BlockState state = level.getBlockState(pos);
         if (state.is(ModBlocks.CASH_REGISTER.get()) && state.hasProperty(CashRegisterBlock.FACING)) {
-            markCounter(pos, state.getValue(CashRegisterBlock.FACING), level);
+            markCounter(pos, state.getValue(CashRegisterBlock.FACING), restaurantId, level);
             return;
         }
-        markPoint(pos, level, MarkType.COUNTER, Vec3.atBottomCenterOf(pos.relative(Direction.UP)));
+        markPoint(pos, level, MarkType.COUNTER, Vec3.atBottomCenterOf(pos.relative(Direction.UP)), restaurantId);
     }
 
     public static void markCounter(BlockPos pos, Direction facing, Level level) {
-        markPoint(pos, level, MarkType.COUNTER, getCounterTarget(pos, facing, level));
+        markCounter(pos, facing, null, level);
+    }
+
+    public static void markCounter(BlockPos pos, Direction facing, UUID restaurantId, Level level) {
+        markPoint(pos, level, MarkType.COUNTER, getCounterTarget(pos, facing, level), restaurantId);
     }
 
     public static void unmarkCounter(BlockPos pos, Level level) {
@@ -174,11 +195,19 @@ public final class RestaurantSeatingApi {
     }
 
     public static void markDoorBell(BlockPos pos, Direction facing, Level level) {
-        markPoint(pos, level, MarkType.DOOR_BELL, getDoorBellTarget(pos, facing, level));
+        markDoorBell(pos, facing, null, level);
+    }
+
+    public static void markDoorBell(BlockPos pos, Direction facing, UUID restaurantId, Level level) {
+        markPoint(pos, level, MarkType.DOOR_BELL, getDoorBellTarget(pos, facing, level), restaurantId);
     }
 
     public static Vec3 getCounterInteractionPosition(BlockPos pos, Direction facing, Level level) {
         return getCounterTarget(pos, facing, level);
+    }
+
+    public static Vec3 getDoorBellInteractionPosition(BlockPos pos, Direction facing, Level level) {
+        return getDoorBellTarget(pos, facing, level);
     }
 
     public static void unmarkDoorBell(BlockPos pos, Level level) {
@@ -229,6 +258,21 @@ public final class RestaurantSeatingApi {
 
     public static Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos restaurantCenter, double radius, ServerLevel level) {
         return SeatingMarkSavedData.get(level).findNearestAvailableQueueSpot(restaurantCenter, radius);
+    }
+
+    public static Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos restaurantCenter, double radius,
+                                                                      UUID restaurantId, boolean allowUnowned,
+                                                                      ServerLevel level) {
+        return SeatingMarkSavedData.get(level)
+                .findNearestAvailableQueueSpot(restaurantCenter, radius, restaurantId, allowUnowned);
+    }
+
+    public static Optional<MarkedPoint> findNearestAvailableQueueSpot(BlockPos restaurantCenter, double ownedRadius,
+                                                                      double unownedRadius, UUID restaurantId,
+                                                                      java.util.function.Predicate<MarkedPoint> extraFilter,
+                                                                      ServerLevel level) {
+        return SeatingMarkSavedData.get(level)
+                .findNearestAvailableQueueSpot(restaurantCenter, ownedRadius, unownedRadius, restaurantId, extraFilter);
     }
 
     public static Optional<MarkedPoint> findNearestAvailableCounter(BlockPos restaurantCenter, double radius, ServerLevel level) {
@@ -288,12 +332,23 @@ public final class RestaurantSeatingApi {
     }
 
     private static void markPoint(BlockPos pos, Level level, MarkType type, Vec3 interactionPosition) {
+        markPoint(pos, level, type, interactionPosition, null);
+    }
+
+    private static void markPoint(BlockPos pos, Level level, MarkType type, Vec3 interactionPosition, UUID restaurantId) {
         if (level instanceof ServerLevel serverLevel) {
+            UUID resolvedRestaurantId = restaurantId;
+            if (resolvedRestaurantId == null) {
+                resolvedRestaurantId = RestaurantManager.get(serverLevel).findServiceBlockOwner(pos)
+                        .map(Restaurant::getId)
+                        .orElse(null);
+            }
             SeatingMarkSavedData.get(serverLevel).mark(new MarkedPoint(
                     pos,
                     level.dimension(),
                     type,
-                    interactionPosition
+                    interactionPosition,
+                    resolvedRestaurantId
             ));
         }
     }

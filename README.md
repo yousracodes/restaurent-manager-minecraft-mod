@@ -2,6 +2,8 @@
 
 Restaurant Manager is a Minecraft mod that turns a closed room into a working restaurant. Players create a restaurant, set up the important service points, build a menu, and serve customers for emeralds and reputation.
 
+The staged design and implementation status for outdoor and manually registered restaurants is documented in [Manual Restaurant Registration](MANUAL_RESTAURANT_REGISTRATION.md).
+
 ## Main Gameplay Loop
 
 1. Build an enclosed restaurant room.
@@ -61,6 +63,8 @@ The Chair/Table Link Tool is used in two clicks:
 
 1. Click a chair or seat position.
 2. Click the table that belongs to that chair.
+
+For a manual restaurant, first right-click its Restaurant Sign with the tool. The selection stays on the tool for batch linking; sneak-right-click the sign to clear it. An unselected tool used in an enclosed detected restaurant continues to infer that room automatically.
 
 While holding the tool in either hand, nearby marked chairs have blue outlines (`#0072B2`) and tables have orange outlines (`#D55E00`). This colorblind-friendly pairing avoids relying on red versus green, and the outlines also follow each block's distinct shape. Aim at a linked chair or table to see its connection; after selecting a chair, aim at a table to preview the new link. Sneak-click a marker to remove it. The overlay disappears when you put the tool away.
 

@@ -3,6 +3,7 @@ package com.restaurantmanager.restaurant;
 import com.restaurantmanager.RestaurantManagerMod;
 import com.restaurantmanager.block.CashRegisterBlock;
 import com.restaurantmanager.block.DoorBellBlock;
+import com.restaurantmanager.entity.CustomerLifecycle;
 import com.restaurantmanager.setup.ModBlocks;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
 import net.minecraft.core.BlockPos;
@@ -19,25 +20,30 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 public class RestaurantManager extends SavedData {
     private static final String KEY = "restaurant_manager_restaurants";
+    public static final int CURRENT_DATA_VERSION = 1;
     private static final double LAYOUT_BIND_RANGE = 12.0;
     private final List<Restaurant> restaurants = new ArrayList<>();
+    private final Map<BlockPos, UUID> serviceBlockOwners = new HashMap<>();
 
     public static RestaurantManager get(ServerLevel level) {
         return level.getDataStorage().computeIfAbsent(RestaurantManager::load, RestaurantManager::new, KEY);
     }
 
-    private static RestaurantManager load(CompoundTag compound) {
+    static RestaurantManager load(CompoundTag compound) {
         RestaurantManager manager = new RestaurantManager();
         ListTag list = compound.getList("restaurants", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
             manager.restaurants.add(restaurantFromCompound(list.getCompound(i)));
         }
+        manager.rebuildServiceBlockOwnerIndex();
         return manager;
     }
 
@@ -50,12 +56,19 @@ public class RestaurantManager extends SavedData {
 
     public void addRestaurant(Restaurant restaurant) {
         restaurants.add(restaurant);
+        indexServiceBindings(restaurant);
         setDirty();
     }
 
     public void removeRestaurantAt(BlockPos signPos) {
-        restaurants.removeIf(r -> r.getSignPos().equals(signPos));
-        setDirty();
+        List<Restaurant> removed = restaurants.stream()
+                .filter(restaurant -> restaurant.getSignPos().equals(signPos))
+                .toList();
+        if (!removed.isEmpty()) {
+            removed.forEach(this::unindexServiceBindings);
+            restaurants.removeAll(removed);
+            setDirty();
+        }
     }
 
     public void detachRestaurantAt(BlockPos signPos) {
@@ -67,8 +80,7 @@ public class RestaurantManager extends SavedData {
 
     public void detachRestaurantAt(BlockPos signPos, ServerLevel level) {
         findBySignPos(signPos).ifPresent(restaurant -> {
-            RestaurantSeatingApi.clearRestaurantSeatTables(restaurant, level);
-            restaurant.replaceSeatTableLinks(List.of());
+            CustomerLifecycle.makeRestaurantCustomersLeave(level, restaurant.getId());
             restaurant.detachSign();
             setDirty();
         });
@@ -92,10 +104,63 @@ public class RestaurantManager extends SavedData {
                 .findFirst();
     }
 
+    public Optional<Restaurant> findServiceBlockOwner(BlockPos pos) {
+        if (pos == null) {
+            return Optional.empty();
+        }
+        UUID restaurantId = serviceBlockOwners.get(pos);
+        return restaurantId == null ? Optional.empty() : findById(restaurantId);
+    }
+
+    /**
+     * Explicitly binds a service block. A block position is exclusive to one restaurant,
+     * while a restaurant may own multiple blocks for each role.
+     */
+    public boolean bindServiceBlock(UUID restaurantId, RestaurantServiceRole role, BlockPos pos, boolean primary) {
+        if (restaurantId == null || role == null || pos == null) {
+            return false;
+        }
+        Restaurant restaurant = findById(restaurantId).orElse(null);
+        if (restaurant == null) {
+            return false;
+        }
+        UUID existingOwner = serviceBlockOwners.get(pos);
+        if (existingOwner != null && !existingOwner.equals(restaurantId)) {
+            return false;
+        }
+        restaurant.addServiceBinding(role, pos, primary);
+        serviceBlockOwners.put(pos.immutable(), restaurantId);
+        setDirty();
+        return true;
+    }
+
+    public boolean unbindServiceBlock(RestaurantServiceRole role, BlockPos pos) {
+        if (role == null || pos == null) {
+            return false;
+        }
+        UUID ownerId = serviceBlockOwners.get(pos);
+        Restaurant owner = ownerId == null ? null : findById(ownerId).orElse(null);
+        boolean changed = owner != null && owner.removeServiceBinding(role, pos);
+        if (!changed) {
+            for (Restaurant restaurant : restaurants) {
+                if (restaurant.removeServiceBinding(role, pos)) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            serviceBlockOwners.remove(pos);
+            setDirty();
+        }
+        return changed;
+    }
+
     public Optional<Restaurant> findForLayoutBlock(BlockPos pos) {
         Vec3 center = Vec3.atCenterOf(pos);
         return restaurants.stream()
                 .filter(Restaurant::isActive)
+                .filter(restaurant -> restaurant.getLayoutMode() == RestaurantLayoutMode.ROOM)
                 .filter(restaurant -> restaurant.getBounds().inflate(LAYOUT_BIND_RANGE).contains(
                         center.x,
                         center.y,
@@ -108,7 +173,14 @@ public class RestaurantManager extends SavedData {
     }
 
     public void refreshLayoutBlocks(Restaurant restaurant, ServerLevel level) {
-        if (restaurant == null || !restaurant.isActive()) {
+        if (restaurant == null || !restaurant.isActive()
+                || restaurant.getLayoutMode() != RestaurantLayoutMode.ROOM) {
+            return;
+        }
+
+        boolean needDoorBell = restaurant.getServiceBindings(RestaurantServiceRole.DOOR_BELL).isEmpty();
+        boolean needCounter = restaurant.getServiceBindings(RestaurantServiceRole.CASH_REGISTER).isEmpty();
+        if (!needDoorBell && !needCounter) {
             return;
         }
 
@@ -126,14 +198,14 @@ public class RestaurantManager extends SavedData {
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             BlockState state = level.getBlockState(pos);
-            if (state.is(ModBlocks.DOOR_BELL.get()) && belongsToRestaurant(pos, restaurant)) {
+            if (needDoorBell && state.is(ModBlocks.DOOR_BELL.get()) && belongsToRestaurant(pos, restaurant)) {
                 double distance = Vec3.atCenterOf(pos).distanceToSqr(center);
                 if (distance < nearestDoorBellDistance) {
                     nearestDoorBell = pos.immutable();
                     nearestDoorBellState = state;
                     nearestDoorBellDistance = distance;
                 }
-            } else if (state.is(ModBlocks.CASH_REGISTER.get()) && belongsToRestaurant(pos, restaurant)) {
+            } else if (needCounter && state.is(ModBlocks.CASH_REGISTER.get()) && belongsToRestaurant(pos, restaurant)) {
                 double distance = Vec3.atCenterOf(pos).distanceToSqr(center);
                 if (distance < nearestCounterDistance) {
                     nearestCounter = pos.immutable();
@@ -144,25 +216,26 @@ public class RestaurantManager extends SavedData {
         }
 
         if (nearestDoorBell != null) {
-            restaurant.setDoorBellPos(nearestDoorBell);
+            bindServiceBlock(restaurant.getId(), RestaurantServiceRole.DOOR_BELL, nearestDoorBell, true);
             Direction facing = nearestDoorBellState != null && nearestDoorBellState.hasProperty(DoorBellBlock.FACING)
                     ? nearestDoorBellState.getValue(DoorBellBlock.FACING)
                     : Direction.NORTH;
-            RestaurantSeatingApi.markDoorBell(nearestDoorBell, facing, level);
+            RestaurantSeatingApi.markDoorBell(nearestDoorBell, facing, restaurant.getId(), level);
         }
         if (nearestCounter != null) {
-            restaurant.setCounterPos(nearestCounter);
+            bindServiceBlock(restaurant.getId(), RestaurantServiceRole.CASH_REGISTER, nearestCounter, true);
             Direction facing = nearestCounterState != null && nearestCounterState.hasProperty(CashRegisterBlock.FACING)
                     ? nearestCounterState.getValue(CashRegisterBlock.FACING)
                     : Direction.NORTH;
-            RestaurantSeatingApi.markCounter(nearestCounter, facing, level);
-        }
-        if (nearestDoorBell != null || nearestCounter != null) {
-            setDirty();
+            RestaurantSeatingApi.markCounter(nearestCounter, facing, restaurant.getId(), level);
         }
     }
 
     private boolean belongsToRestaurant(BlockPos pos, Restaurant restaurant) {
+        UUID explicitOwner = serviceBlockOwners.get(pos);
+        if (explicitOwner != null && !explicitOwner.equals(restaurant.getId())) {
+            return false;
+        }
         return findForLayoutBlock(pos)
                 .map(owner -> owner.getId().equals(restaurant.getId()))
                 .orElse(false);
@@ -173,47 +246,36 @@ public class RestaurantManager extends SavedData {
     }
 
     public Optional<Restaurant> assignDoorBell(BlockPos bellPos) {
-        Optional<Restaurant> owner = findForLayoutBlock(bellPos);
-        owner.ifPresent(restaurant -> {
-            restaurant.setDoorBellPos(bellPos);
-            setDirty();
-        });
-        return owner;
+        return assignRoomServiceBlock(RestaurantServiceRole.DOOR_BELL, bellPos);
     }
 
     public void clearDoorBell(BlockPos bellPos) {
-        boolean changed = false;
-        for (Restaurant restaurant : restaurants) {
-            if (restaurant.hasDoorBell(bellPos)) {
-                restaurant.clearDoorBellPos(bellPos);
-                changed = true;
-            }
-        }
-        if (changed) {
-            setDirty();
-        }
+        unbindServiceBlock(RestaurantServiceRole.DOOR_BELL, bellPos);
     }
 
     public Optional<Restaurant> assignCounter(BlockPos counterPos) {
-        Optional<Restaurant> owner = findForLayoutBlock(counterPos);
-        owner.ifPresent(restaurant -> {
-            restaurant.setCounterPos(counterPos);
-            setDirty();
-        });
-        return owner;
+        return assignRoomServiceBlock(RestaurantServiceRole.CASH_REGISTER, counterPos);
+    }
+
+    private Optional<Restaurant> assignRoomServiceBlock(RestaurantServiceRole role, BlockPos pos) {
+        if (role == null || pos == null) {
+            return Optional.empty();
+        }
+        UUID existingOwner = serviceBlockOwners.get(pos);
+        if (existingOwner != null) {
+            return findById(existingOwner).filter(owner -> owner.hasServiceBinding(role, pos));
+        }
+        Optional<Restaurant> owner = findForLayoutBlock(pos);
+        if (owner.isEmpty()) {
+            return Optional.empty();
+        }
+        Restaurant restaurant = owner.get();
+        boolean makePrimary = restaurant.getServiceBindings(role).isEmpty();
+        return bindServiceBlock(restaurant.getId(), role, pos, makePrimary) ? Optional.of(restaurant) : Optional.empty();
     }
 
     public void clearCounter(BlockPos counterPos) {
-        boolean changed = false;
-        for (Restaurant restaurant : restaurants) {
-            if (restaurant.hasCounter(counterPos)) {
-                restaurant.clearCounterPos(counterPos);
-                changed = true;
-            }
-        }
-        if (changed) {
-            setDirty();
-        }
+        unbindServiceBlock(RestaurantServiceRole.CASH_REGISTER, counterPos);
     }
 
     public Optional<Restaurant> linkSeatToTable(BlockPos chairPos, BlockPos tablePos) {
@@ -223,10 +285,49 @@ public class RestaurantManager extends SavedData {
                 || !chairRestaurant.get().getId().equals(tableRestaurant.get().getId())) {
             return Optional.empty();
         }
-        Restaurant restaurant = chairRestaurant.get();
+        return linkSeatToTable(chairRestaurant.get().getId(), chairPos, tablePos);
+    }
+
+    /**
+     * Links seating to an explicitly selected restaurant. Positions remain exclusive
+     * across restaurants, while several chairs may intentionally share one table.
+     */
+    public Optional<Restaurant> linkSeatToTable(UUID restaurantId, BlockPos chairPos, BlockPos tablePos) {
+        if (restaurantId == null || chairPos == null || tablePos == null || chairPos.equals(tablePos)) {
+            return Optional.empty();
+        }
+        Restaurant restaurant = findById(restaurantId)
+                .filter(Restaurant::isActive)
+                .orElse(null);
+        if (restaurant == null) {
+            return Optional.empty();
+        }
+
+        for (Restaurant candidate : restaurants) {
+            for (SeatTableLink link : candidate.getSeatTableLinks()) {
+                if (!candidate.getId().equals(restaurantId)
+                        && (link.contains(chairPos) || link.contains(tablePos))) {
+                    return Optional.empty();
+                }
+                if (candidate.getId().equals(restaurantId)
+                        && (link.getTablePos().equals(chairPos) || link.hasChair(tablePos))) {
+                    return Optional.empty();
+                }
+            }
+        }
+
         restaurant.addSeatTableLink(chairPos, tablePos);
         setDirty();
         return Optional.of(restaurant);
+    }
+
+    public Optional<Restaurant> findSeatTableOwner(BlockPos pos) {
+        if (pos == null) {
+            return Optional.empty();
+        }
+        return restaurants.stream()
+                .filter(restaurant -> restaurant.getSeatTableLinks().stream().anyMatch(link -> link.contains(pos)))
+                .findFirst();
     }
 
     public boolean removeSeatTableLinkAt(BlockPos pos) {
@@ -255,8 +356,32 @@ public class RestaurantManager extends SavedData {
                 .anyMatch(r -> r.getBounds().intersects(bounds));
     }
 
+    private void rebuildServiceBlockOwnerIndex() {
+        serviceBlockOwners.clear();
+        restaurants.forEach(this::indexServiceBindings);
+    }
+
+    private void indexServiceBindings(Restaurant restaurant) {
+        if (restaurant == null) {
+            return;
+        }
+        for (RestaurantServiceBinding binding : restaurant.getServiceBindings()) {
+            serviceBlockOwners.putIfAbsent(binding.pos(), restaurant.getId());
+        }
+    }
+
+    private void unindexServiceBindings(Restaurant restaurant) {
+        if (restaurant == null) {
+            return;
+        }
+        for (RestaurantServiceBinding binding : restaurant.getServiceBindings()) {
+            serviceBlockOwners.remove(binding.pos(), restaurant.getId());
+        }
+    }
+
     @Override
     public CompoundTag save(CompoundTag compound) {
+        compound.putInt("dataVersion", CURRENT_DATA_VERSION);
         ListTag list = new ListTag();
         for (Restaurant restaurant : restaurants) {
             restaurantToTag(list, restaurant);
@@ -284,13 +409,16 @@ public class RestaurantManager extends SavedData {
         compound.putBoolean("open", restaurant.isOpen());
         compound.putBoolean("active", restaurant.isActive());
         compound.putString("name", restaurant.getName());
+        compound.putString("layoutMode", restaurant.getLayoutMode().name());
         if (restaurant.getOwnerUuid() != null) {
             compound.putUUID("ownerUuid", restaurant.getOwnerUuid());
         }
         compound.putString("ownerName", restaurant.getOwnerName());
         restaurant.getDoorBellPos().ifPresent(pos -> compound.put("doorBellPos", NbtUtils.writeBlockPos(pos)));
         restaurant.getCounterPos().ifPresent(pos -> compound.put("counterPos", NbtUtils.writeBlockPos(pos)));
+        compound.put("serviceBindings", writeServiceBindings(restaurant.getServiceBindings()));
         compound.put("seatTableLinks", writeSeatTableLinks(restaurant.getSeatTableLinks()));
+        compound.put("restrictedAreas", writeRestrictedAreas(restaurant.getRestrictedAreas()));
         compound.put("menus", writeMenus(restaurant.getMenus()));
     }
 
@@ -311,10 +439,57 @@ public class RestaurantManager extends SavedData {
                 compound.hasUUID("ownerUuid") ? compound.getUUID("ownerUuid") : null,
                 compound.getString("ownerName"),
                 readMenus(compound),
-                compound.contains("doorBellPos") ? NbtUtils.readBlockPos(compound.getCompound("doorBellPos")) : null,
-                compound.contains("counterPos") ? NbtUtils.readBlockPos(compound.getCompound("counterPos")) : null,
-                readSeatTableLinks(compound)
+                RestaurantLayoutMode.byName(compound.getString("layoutMode")),
+                readServiceBindings(compound),
+                readSeatTableLinks(compound),
+                readRestrictedAreas(compound)
         );
+    }
+
+    private static ListTag writeServiceBindings(List<RestaurantServiceBinding> bindings) {
+        ListTag list = new ListTag();
+        for (RestaurantServiceBinding binding : bindings) {
+            CompoundTag tag = new CompoundTag();
+            tag.putString("role", binding.role().name());
+            tag.put("pos", NbtUtils.writeBlockPos(binding.pos()));
+            tag.putBoolean("primary", binding.primary());
+            list.add(tag);
+        }
+        return list;
+    }
+
+    private static List<RestaurantServiceBinding> readServiceBindings(CompoundTag compound) {
+        List<RestaurantServiceBinding> bindings = new ArrayList<>();
+        if (compound.contains("serviceBindings", Tag.TAG_LIST)) {
+            ListTag list = compound.getList("serviceBindings", Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag tag = list.getCompound(i);
+                RestaurantServiceRole role = RestaurantServiceRole.byName(tag.getString("role"));
+                if (role != null && tag.contains("pos", Tag.TAG_COMPOUND)) {
+                    bindings.add(new RestaurantServiceBinding(
+                            role,
+                            NbtUtils.readBlockPos(tag.getCompound("pos")),
+                            tag.getBoolean("primary")
+                    ));
+                }
+            }
+            return bindings;
+        }
+
+        if (compound.contains("doorBellPos", Tag.TAG_COMPOUND)) {
+            bindings.add(new RestaurantServiceBinding(
+                    RestaurantServiceRole.DOOR_BELL,
+                    NbtUtils.readBlockPos(compound.getCompound("doorBellPos")),
+                    true
+            ));
+        }
+        if (compound.contains("counterPos", Tag.TAG_COMPOUND)) {
+            BlockPos counterPos = NbtUtils.readBlockPos(compound.getCompound("counterPos"));
+            if (bindings.stream().noneMatch(binding -> binding.pos().equals(counterPos))) {
+                bindings.add(new RestaurantServiceBinding(RestaurantServiceRole.CASH_REGISTER, counterPos, true));
+            }
+        }
+        return bindings;
     }
 
     private static ListTag writeSeatTableLinks(List<SeatTableLink> links) {
@@ -344,6 +519,38 @@ public class RestaurantManager extends SavedData {
             }
         }
         return links;
+    }
+
+    private static ListTag writeRestrictedAreas(List<RestrictedArea> areas) {
+        ListTag list = new ListTag();
+        for (RestrictedArea area : areas) {
+            CompoundTag tag = new CompoundTag();
+            tag.putUUID("areaId", area.areaId());
+            tag.put("minCorner", NbtUtils.writeBlockPos(area.minCorner()));
+            tag.put("maxCorner", NbtUtils.writeBlockPos(area.maxCorner()));
+            list.add(tag);
+        }
+        return list;
+    }
+
+    private static List<RestrictedArea> readRestrictedAreas(CompoundTag compound) {
+        List<RestrictedArea> areas = new ArrayList<>();
+        if (!compound.contains("restrictedAreas", Tag.TAG_LIST)) {
+            return areas;
+        }
+        ListTag list = compound.getList("restrictedAreas", Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag tag = list.getCompound(i);
+            if (tag.contains("minCorner", Tag.TAG_COMPOUND) && tag.contains("maxCorner", Tag.TAG_COMPOUND)) {
+                UUID areaId = tag.hasUUID("areaId") ? tag.getUUID("areaId") : UUID.randomUUID();
+                areas.add(new RestrictedArea(
+                        areaId,
+                        NbtUtils.readBlockPos(tag.getCompound("minCorner")),
+                        NbtUtils.readBlockPos(tag.getCompound("maxCorner"))
+                ));
+            }
+        }
+        return areas;
     }
 
     private static ListTag writeMenus(List<RestaurantMenu> menus) {

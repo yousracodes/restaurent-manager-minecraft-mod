@@ -4,6 +4,7 @@ import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
@@ -41,6 +42,10 @@ public class RenameRestaurantPacket {
             RestaurantManager manager = RestaurantManager.get(level);
             Restaurant restaurant = manager.findBySignPos(packet.signPos).orElse(null);
             if (restaurant == null) {
+                return;
+            }
+            if (!restaurant.isOwner(player.getUUID())) {
+                player.displayClientMessage(Component.literal("Only the restaurant owner can change its setup."), true);
                 return;
             }
             restaurant.setName(packet.name);

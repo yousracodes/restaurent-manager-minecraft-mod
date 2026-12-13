@@ -4,6 +4,8 @@ import com.restaurantmanager.block.PlateBlockEntity;
 import com.restaurantmanager.food.FoodRequest;
 import com.restaurantmanager.item.PlateItem;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
+import com.restaurantmanager.restaurant.RestaurantLayoutMode;
 import com.restaurantmanager.restaurant.SeatTableLink;
 import com.restaurantmanager.seating.MarkedPoint;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
@@ -192,7 +194,8 @@ public class DineInCustomerEntity extends CustomerEntity {
             return false;
         }
 
-        Optional<SeatTableLink> linkedSeat = restaurant.getSeatTableLinks().stream()
+        RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, serverLevel);
+        Optional<SeatTableLink> linkedSeat = access.seatTableLinks().stream()
                 .filter(link -> RestaurantSeatingApi.occupySeat(link.getChairPos(), this.getUUID(), serverLevel))
                 .findFirst();
         if (linkedSeat.isPresent()) {
@@ -203,6 +206,11 @@ public class DineInCustomerEntity extends CustomerEntity {
             noSeatWaitTimer = 0;
             seatSearchCooldown = 0;
             return true;
+        }
+
+        if (restaurant.getLayoutMode() == RestaurantLayoutMode.MANUAL) {
+            seatSearchCooldown = staggeredCooldown(RESERVATION_SEARCH_INTERVAL);
+            return false;
         }
 
         AABB bounds = restaurant.getBounds();
@@ -243,7 +251,8 @@ public class DineInCustomerEntity extends CustomerEntity {
         // Accept any accessible side of the chair, including a side reached
         // before the originally selected waypoint. Do not require a nudge
         // toward a fixed block center to trigger sitting.
-        if (!shouldStaySeated() && SeatAccess.canSitFrom(this.level(), this, reservedSeatPos)) {
+        if (!shouldStaySeated() && SeatAccess.canSitFrom(this.level(), this, reservedSeatPos)
+                && (restaurant == null || !restaurant.isPositionRestricted(this.blockPosition()))) {
             return this.position();
         }
         if (seatApproachTarget != null && canStandAt(seatApproachTarget)
@@ -257,6 +266,9 @@ public class DineInCustomerEntity extends CustomerEntity {
             if (this.level() instanceof ServerLevel serverLevel) {
                 var marks = SeatingMarkSavedData.get(serverLevel);
                 if (marks.isSeat(pos) || marks.isTable(pos)) {
+                    continue;
+                }
+                if (restaurant != null && (restaurant.isPositionRestricted(pos) || restaurant.isPositionRestricted(pos.above()))) {
                     continue;
                 }
             }
@@ -285,6 +297,12 @@ public class DineInCustomerEntity extends CustomerEntity {
             }
         }
         return seatApproachTarget;
+    }
+
+    @Override
+    public void invalidatePathForRestrictedAreas() {
+        super.invalidatePathForRestrictedAreas();
+        this.seatApproachTarget = null;
     }
 
     @Override
@@ -325,18 +343,52 @@ public class DineInCustomerEntity extends CustomerEntity {
             return;
         }
 
-        Vec3 standingTarget = reservedSeatPos != null
-                ? getSeatApproachTarget()
-                : new Vec3(seatTarget.x, seatTarget.y + 0.6, seatTarget.z);
-        if (standingTarget == null) {
-            return;
-        }
+        Vec3 standingTarget = findStandingTargetWhenLeaving();
         this.getNavigation().stop();
         this.setDeltaMovement(Vec3.ZERO);
         this.setPos(standingTarget.x, standingTarget.y, standingTarget.z);
         this.xo = standingTarget.x;
         this.yo = standingTarget.y;
         this.zo = standingTarget.z;
+        this.setOnGround(true);
+    }
+
+    private Vec3 findStandingTargetWhenLeaving() {
+        if (seatApproachTarget != null && canStandAt(seatApproachTarget)
+                && (restaurant == null || !restaurant.isPositionRestricted(BlockPos.containing(seatApproachTarget)))) {
+            return seatApproachTarget;
+        }
+        if (reservedSeatPos != null) {
+            Vec3 fallbackStandable = null;
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                BlockPos pos = reservedSeatPos.relative(direction);
+                if (this.level() instanceof ServerLevel serverLevel) {
+                    var marks = SeatingMarkSavedData.get(serverLevel);
+                    if (marks.isSeat(pos) || marks.isTable(pos)) {
+                        continue;
+                    }
+                    if (restaurant != null && (restaurant.isPositionRestricted(pos) || restaurant.isPositionRestricted(pos.above()))) {
+                        continue;
+                    }
+                }
+                double floor = WalkNodeEvaluator.getFloorLevel(this.level(), pos);
+                Vec3 candidate = new Vec3(pos.getX() + 0.5, floor, pos.getZ() + 0.5);
+                if (!canStandAt(candidate)) {
+                    continue;
+                }
+                if (SeatAccess.canSitFrom(this.level(), this, reservedSeatPos, candidate)) {
+                    return candidate;
+                }
+                if (fallbackStandable == null) {
+                    fallbackStandable = candidate;
+                }
+            }
+            if (fallbackStandable != null) {
+                return fallbackStandable;
+            }
+            return Vec3.atBottomCenterOf(reservedSeatPos.above());
+        }
+        return new Vec3(seatTarget.x, Math.floor(seatTarget.y) + 1.0, seatTarget.z);
     }
 
     @Override

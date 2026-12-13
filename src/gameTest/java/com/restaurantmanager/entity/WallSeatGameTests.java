@@ -1,7 +1,10 @@
 package com.restaurantmanager.entity;
 
 import com.restaurantmanager.restaurant.Restaurant;
+import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestaurantServiceRole;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
+import com.restaurantmanager.setup.ModBlocks;
 import com.restaurantmanager.setup.ModEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -94,6 +97,45 @@ public class WallSeatGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "seat_room", timeoutTicks = 40)
+    public static void seatedCustomerLeavingStandsAboveFloor(GameTestHelper helper) {
+        floor(helper);
+        BlockPos chair = new BlockPos(5, 1, 5);
+        BlockPos table = new BlockPos(6, 1, 5);
+        helper.setBlock(new BlockPos(5, 1, 4), Blocks.OAK_PLANKS);
+        helper.setBlock(new BlockPos(5, 2, 4), Blocks.OAK_PLANKS);
+        helper.setBlock(chair, Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST));
+        helper.setBlock(table, Blocks.OAK_PLANKS);
+
+        var customer = helper.spawn(ModEntities.DINE_IN_CUSTOMER.get(), 5, 1, 6);
+        configure(helper, customer, chair, table);
+        BlockPos absoluteChair = helper.absolutePos(chair);
+        BlockPos absoluteTable = helper.absolutePos(table);
+        Restaurant restaurant = RestaurantManager.get(helper.getLevel())
+                .findBySignPos(helper.absolutePos(BlockPos.ZERO)).orElseThrow();
+        restaurant.switchToManualLayout();
+        RestaurantSeatingApi.markSeat(absoluteChair, restaurant.getId(), helper.getLevel());
+        RestaurantSeatingApi.markTable(absoluteTable, restaurant.getId(), helper.getLevel());
+        customer.state = CustomerState.WAITING_FOR_PLATE;
+        customer.holdSeatPosition();
+        customer.invalidatePathForRestrictedAreas(); // clears seatApproachTarget as after a reload
+
+        // Remove the Door Bell so !access.supports(DINE_IN) triggers while seated.
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.AIR);
+
+        helper.runAfterDelay(5, () -> {
+            helper.assertTrue(customer.state == CustomerState.LEAVING,
+                    "Customer must enter LEAVING when service disappears: " + customer.state);
+            helper.assertTrue(customer.getY() >= absoluteChair.getY(),
+                    "Customer must stand up onto the floor instead of sinking under the chair: y="
+                            + customer.getY() + " chairY=" + absoluteChair.getY());
+            customer.discard();
+            RestaurantSeatingApi.clearSeatTableLink(absoluteChair, absoluteTable, helper.getLevel());
+            RestaurantManager.get(helper.getLevel()).removeRestaurantAt(helper.absolutePos(BlockPos.ZERO));
+            helper.succeed();
+        });
+    }
+
     private static void floor(GameTestHelper helper) {
         for (int x = 0; x < 11; x++) {
             for (int z = 0; z < 11; z++) {
@@ -105,10 +147,19 @@ public class WallSeatGameTests {
     private static void configure(GameTestHelper helper, DineInCustomerEntity customer, BlockPos chair, BlockPos table) {
         BlockPos absoluteChair = helper.absolutePos(chair);
         BlockPos absoluteTable = helper.absolutePos(table);
+        BlockPos bell = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.setBlock(new BlockPos(1, 1, 1), ModBlocks.DOOR_BELL.get());
+        RestaurantSeatingApi.clearSeatOrTable(absoluteChair, helper.getLevel());
+        RestaurantSeatingApi.clearSeatOrTable(absoluteTable, helper.getLevel());
         RestaurantSeatingApi.markSeat(absoluteChair, helper.getLevel());
         RestaurantSeatingApi.markTable(absoluteTable, helper.getLevel());
-        customer.restaurant = new Restaurant(helper.absolutePos(BlockPos.ZERO),
+        Restaurant restaurant = new Restaurant(helper.absolutePos(BlockPos.ZERO),
                 new AABB(helper.absolutePos(BlockPos.ZERO), helper.absolutePos(new BlockPos(11, 5, 11))));
+        restaurant.addServiceBinding(RestaurantServiceRole.DOOR_BELL, bell, true);
+        restaurant.addSeatTableLink(absoluteChair, absoluteTable);
+        RestaurantManager.get(helper.getLevel()).addRestaurant(restaurant);
+        RestaurantSeatingApi.markDoorBell(bell, Direction.NORTH, restaurant.getId(), helper.getLevel());
+        customer.assignRestaurant(restaurant);
         customer.reservedSeatPos = absoluteChair;
         customer.assignedTablePos = absoluteTable;
         customer.seatTarget = customer.getSeatTarget(absoluteChair);

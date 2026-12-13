@@ -129,6 +129,62 @@ tasks.register('checkCustomerWaypoints', JavaExec) {
     mainClass = 'com.restaurantmanager.entity.CustomerWaypointTest'
 }
 
+// Exercise Phase 1 save migration and ownership without requiring client assets.
+tasks.register('checkManualRegistrationPhaseOne', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseOneTest'
+}
+
+// Exercise Phase 2 manual-draft defaults and service-item selection NBT.
+tasks.register('checkManualRegistrationPhaseTwo', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseTwoTest'
+}
+
+// Exercise Phase 3 link-tool selection and restaurant-owned seating without client assets.
+tasks.register('checkManualRegistrationPhaseThree', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseThreeTest'
+}
+
+// Exercise Phase 4 readiness, capability-aware spawning, and UUID target isolation.
+tasks.register('checkManualRegistrationPhaseFour', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseFourTest'
+}
+
+// Exercise Phase 5 setup mode switching, diagnostics, and packet serialization.
+tasks.register('checkManualRegistrationPhaseFive', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseFiveTest'
+}
+
+// Exercise Phase 6 migration, sign-removal preservation, range warnings, and security checks.
+tasks.register('checkManualRegistrationPhaseSix', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseSixTest'
+}
+
+// Exercise Phase 7 restricted area model, limits, NBT, and packet serialization.
+tasks.register('checkManualRegistrationPhaseSeven', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseSevenTest'
+}
+
 tasks.named('check') {
     dependsOn tasks.named('checkCustomerWaypoints')
+    dependsOn tasks.named('checkManualRegistrationPhaseOne')
+    dependsOn tasks.named('checkManualRegistrationPhaseTwo')
+    dependsOn tasks.named('checkManualRegistrationPhaseThree')
+    dependsOn tasks.named('checkManualRegistrationPhaseFour')
+    dependsOn tasks.named('checkManualRegistrationPhaseFive')
+    dependsOn tasks.named('checkManualRegistrationPhaseSix')
+    dependsOn tasks.named('checkManualRegistrationPhaseSeven')
 }

@@ -14,6 +14,7 @@ import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
+import java.util.UUID;
 
 @GameTestHolder("restaurantmanager")
 @PrefixGameTestTemplate(false)
@@ -58,6 +59,65 @@ public class SeatingOutlineGameTests {
         } finally {
             buffer.release();
         }
+        helper.succeed();
+    }
+
+    @GameTest(template = "seat_room")
+    public static void markerRestaurantOwnershipRoundTrip(GameTestHelper helper) {
+        BlockPos seat = helper.absolutePos(new BlockPos(4, 1, 4));
+        UUID restaurantId = UUID.randomUUID();
+        SeatingMarkSavedData data = new SeatingMarkSavedData();
+        data.mark(new MarkedPoint(
+                seat,
+                helper.getLevel().dimension(),
+                MarkType.SEAT,
+                net.minecraft.world.phys.Vec3.atCenterOf(seat),
+                restaurantId
+        ));
+
+        var restored = SeatingMarkSavedData.load(
+                data.save(new net.minecraft.nbt.CompoundTag()),
+                helper.getLevel().dimension()
+        );
+        helper.assertTrue(restored.getRestaurantId(seat).filter(restaurantId::equals).isPresent(),
+                "A seating marker must retain its restaurant UUID after save/load");
+        helper.succeed();
+    }
+
+    @GameTest(template = "seat_room")
+    public static void manualRestaurantOwnsSharedTableLinks(GameTestHelper helper) {
+        BlockPos firstSign = helper.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos secondSign = helper.absolutePos(new BlockPos(9, 1, 9));
+        BlockPos chairOne = helper.absolutePos(new BlockPos(3, 1, 3));
+        BlockPos chairTwo = chairOne.south();
+        BlockPos table = chairOne.east();
+        UUID ownerId = UUID.randomUUID();
+        Restaurant first = Restaurant.createManual(firstSign, ownerId, "First");
+        Restaurant second = Restaurant.createManual(secondSign, ownerId, "Second");
+        RestaurantManager manager = RestaurantManager.get(helper.getLevel());
+        manager.addRestaurant(first);
+        manager.addRestaurant(second);
+
+        helper.assertTrue(manager.linkSeatToTable(first.getId(), chairOne, table).isPresent(),
+                "A selected manual restaurant must accept a chair/table link");
+        helper.assertTrue(manager.linkSeatToTable(first.getId(), chairTwo, table).isPresent(),
+                "Several chairs in one restaurant must be able to share a table");
+        RestaurantSeatingApi.markSeat(chairOne, first.getId(), helper.getLevel());
+        RestaurantSeatingApi.markSeat(chairTwo, first.getId(), helper.getLevel());
+        RestaurantSeatingApi.markTable(table, first.getId(), helper.getLevel());
+        RestaurantSeatingApi.linkSeatToTable(chairOne, table, helper.getLevel());
+        RestaurantSeatingApi.linkSeatToTable(chairTwo, table, helper.getLevel());
+
+        SeatingMarkSavedData data = SeatingMarkSavedData.get(helper.getLevel());
+        helper.assertTrue(data.getRestaurantId(chairOne).filter(first.getId()::equals).isPresent()
+                        && data.getRestaurantId(table).filter(first.getId()::equals).isPresent(),
+                "Both endpoints must be owned by the selected restaurant");
+        helper.assertTrue(manager.linkSeatToTable(second.getId(), table, table.east()).isEmpty(),
+                "A neighboring restaurant must not reuse an owned seating endpoint");
+
+        RestaurantSeatingApi.clearSeatTableGroupAt(table, helper.getLevel());
+        manager.removeRestaurantAt(firstSign);
+        manager.removeRestaurantAt(secondSign);
         helper.succeed();
     }
 

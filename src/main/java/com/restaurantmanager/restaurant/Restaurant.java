@@ -12,9 +12,12 @@ import java.util.Set;
 import java.util.UUID;
 
 public class Restaurant {
+    public static final int MAX_RESTRICTED_AREAS = 32;
+
     private final UUID id;
     private BlockPos signPos;
     private AABB bounds;
+    private RestaurantLayoutMode layoutMode;
     private int reputation;
     private int customersServed;
     private int ordersCompleted;
@@ -26,10 +29,10 @@ public class Restaurant {
     private String name;
     private UUID ownerUuid;
     private String ownerName;
-    private BlockPos doorBellPos;
-    private BlockPos counterPos;
     private final List<RestaurantMenu> menus = new ArrayList<>();
+    private final List<RestaurantServiceBinding> serviceBindings = new ArrayList<>();
     private final List<SeatTableLink> seatTableLinks = new ArrayList<>();
+    private final List<RestrictedArea> restrictedAreas = new ArrayList<>();
 
     public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
                       int ordersFailed, int customersLost, int moneyEarned, boolean open, String name,
@@ -49,16 +52,37 @@ public class Restaurant {
                       int ordersFailed, int customersLost, int moneyEarned, boolean open, boolean active, String name,
                       UUID ownerUuid, String ownerName, List<RestaurantMenu> menus) {
         this(id, signPos, bounds, reputation, customersServed, ordersCompleted, ordersFailed, customersLost,
-                moneyEarned, open, active, name, ownerUuid, ownerName, menus, null, null, List.of());
+                moneyEarned, open, active, name, ownerUuid, ownerName, menus, RestaurantLayoutMode.ROOM,
+                List.of(), List.of());
     }
 
     public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
                       int ordersFailed, int customersLost, int moneyEarned, boolean open, boolean active, String name,
                       UUID ownerUuid, String ownerName, List<RestaurantMenu> menus, BlockPos doorBellPos,
                       BlockPos counterPos, List<SeatTableLink> seatTableLinks) {
+        this(id, signPos, bounds, reputation, customersServed, ordersCompleted, ordersFailed, customersLost,
+                moneyEarned, open, active, name, ownerUuid, ownerName, menus, RestaurantLayoutMode.ROOM,
+                legacyServiceBindings(doorBellPos, counterPos), seatTableLinks);
+    }
+
+    public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
+                      int ordersFailed, int customersLost, int moneyEarned, boolean open, boolean active, String name,
+                      UUID ownerUuid, String ownerName, List<RestaurantMenu> menus, RestaurantLayoutMode layoutMode,
+                      List<RestaurantServiceBinding> serviceBindings, List<SeatTableLink> seatTableLinks) {
+        this(id, signPos, bounds, reputation, customersServed, ordersCompleted, ordersFailed, customersLost,
+                moneyEarned, open, active, name, ownerUuid, ownerName, menus, layoutMode,
+                serviceBindings, seatTableLinks, List.of());
+    }
+
+    public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
+                      int ordersFailed, int customersLost, int moneyEarned, boolean open, boolean active, String name,
+                      UUID ownerUuid, String ownerName, List<RestaurantMenu> menus, RestaurantLayoutMode layoutMode,
+                      List<RestaurantServiceBinding> serviceBindings, List<SeatTableLink> seatTableLinks,
+                      List<RestrictedArea> restrictedAreas) {
         this.id = id;
         this.signPos = signPos;
         this.bounds = bounds;
+        this.layoutMode = layoutMode == null ? RestaurantLayoutMode.ROOM : layoutMode;
         this.reputation = reputation;
         this.customersServed = customersServed;
         this.ordersCompleted = ordersCompleted;
@@ -70,10 +94,10 @@ public class Restaurant {
         this.name = name == null || name.isBlank() ? "Restaurant" : name;
         this.ownerUuid = ownerUuid;
         this.ownerName = ownerName == null ? "" : ownerName;
-        this.doorBellPos = doorBellPos == null ? null : doorBellPos.immutable();
-        this.counterPos = counterPos == null ? null : counterPos.immutable();
         replaceMenus(menus);
+        replaceServiceBindings(serviceBindings);
         replaceSeatTableLinks(seatTableLinks);
+        replaceRestrictedAreas(restrictedAreas);
     }
 
     public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, boolean open, RestaurantMenu menu) {
@@ -92,6 +116,33 @@ public class Restaurant {
         this(UUID.randomUUID(), signPos, bounds, 0, 0, true);
     }
 
+    public static Restaurant createManual(BlockPos signPos, UUID ownerUuid, String ownerName) {
+        String resolvedOwnerName = ownerName == null ? "" : ownerName;
+        String restaurantName = resolvedOwnerName.isBlank()
+                ? "Restaurant"
+                : resolvedOwnerName + "'s Restaurant";
+        return new Restaurant(
+                UUID.randomUUID(),
+                signPos,
+                manualAnchorBounds(signPos),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                false,
+                true,
+                restaurantName,
+                ownerUuid,
+                resolvedOwnerName,
+                List.of(new RestaurantMenu()),
+                RestaurantLayoutMode.MANUAL,
+                List.of(),
+                List.of()
+        );
+    }
+
     public UUID getId() {
         return id;
     }
@@ -104,39 +155,119 @@ public class Restaurant {
         return bounds;
     }
 
+    public RestaurantLayoutMode getLayoutMode() {
+        return layoutMode;
+    }
+
+    public void setLayoutMode(RestaurantLayoutMode layoutMode) {
+        this.layoutMode = layoutMode == null ? RestaurantLayoutMode.ROOM : layoutMode;
+    }
+
+    public List<RestaurantServiceBinding> getServiceBindings() {
+        return Collections.unmodifiableList(serviceBindings);
+    }
+
+    public List<RestaurantServiceBinding> getServiceBindings(RestaurantServiceRole role) {
+        if (role == null) {
+            return List.of();
+        }
+        return serviceBindings.stream().filter(binding -> binding.role() == role).toList();
+    }
+
+    public Optional<RestaurantServiceBinding> getPrimaryServiceBinding(RestaurantServiceRole role) {
+        List<RestaurantServiceBinding> matching = getServiceBindings(role);
+        return matching.stream().filter(RestaurantServiceBinding::primary).findFirst()
+                .or(() -> matching.stream().findFirst());
+    }
+
     public Optional<BlockPos> getDoorBellPos() {
-        return Optional.ofNullable(doorBellPos);
+        return getPrimaryServiceBinding(RestaurantServiceRole.DOOR_BELL)
+                .map(RestaurantServiceBinding::pos);
     }
 
     public boolean hasDoorBell(BlockPos pos) {
-        return doorBellPos != null && doorBellPos.equals(pos);
+        return hasServiceBinding(RestaurantServiceRole.DOOR_BELL, pos);
     }
 
     public void setDoorBellPos(BlockPos doorBellPos) {
-        this.doorBellPos = doorBellPos == null ? null : doorBellPos.immutable();
+        replaceRoleWithSingleBinding(RestaurantServiceRole.DOOR_BELL, doorBellPos);
     }
 
     public void clearDoorBellPos(BlockPos pos) {
-        if (hasDoorBell(pos)) {
-            this.doorBellPos = null;
-        }
+        removeServiceBinding(RestaurantServiceRole.DOOR_BELL, pos);
     }
 
     public Optional<BlockPos> getCounterPos() {
-        return Optional.ofNullable(counterPos);
+        return getPrimaryServiceBinding(RestaurantServiceRole.CASH_REGISTER)
+                .map(RestaurantServiceBinding::pos);
     }
 
     public boolean hasCounter(BlockPos pos) {
-        return counterPos != null && counterPos.equals(pos);
+        return hasServiceBinding(RestaurantServiceRole.CASH_REGISTER, pos);
     }
 
     public void setCounterPos(BlockPos counterPos) {
-        this.counterPos = counterPos == null ? null : counterPos.immutable();
+        replaceRoleWithSingleBinding(RestaurantServiceRole.CASH_REGISTER, counterPos);
     }
 
     public void clearCounterPos(BlockPos pos) {
-        if (hasCounter(pos)) {
-            this.counterPos = null;
+        removeServiceBinding(RestaurantServiceRole.CASH_REGISTER, pos);
+    }
+
+    public boolean hasServiceBinding(RestaurantServiceRole role, BlockPos pos) {
+        return role != null && pos != null && serviceBindings.stream()
+                .anyMatch(binding -> binding.role() == role && binding.pos().equals(pos));
+    }
+
+    public void addServiceBinding(RestaurantServiceRole role, BlockPos pos, boolean primary) {
+        if (role == null || pos == null) {
+            return;
+        }
+        serviceBindings.removeIf(binding -> binding.pos().equals(pos));
+        if (primary) {
+            demotePrimaryBinding(role);
+        }
+        boolean resolvedPrimary = primary || getServiceBindings(role).isEmpty();
+        serviceBindings.add(new RestaurantServiceBinding(role, pos, resolvedPrimary));
+    }
+
+    public boolean removeServiceBinding(RestaurantServiceRole role, BlockPos pos) {
+        if (role == null || pos == null) {
+            return false;
+        }
+        boolean removedPrimary = serviceBindings.stream()
+                .anyMatch(binding -> binding.role() == role && binding.pos().equals(pos) && binding.primary());
+        boolean removed = serviceBindings.removeIf(binding -> binding.role() == role && binding.pos().equals(pos));
+        if (removed && removedPrimary) {
+            promoteFirstBinding(role);
+        }
+        return removed;
+    }
+
+    public boolean removeServiceBindingAt(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        Set<RestaurantServiceRole> affectedRoles = new HashSet<>();
+        serviceBindings.stream()
+                .filter(binding -> binding.pos().equals(pos))
+                .forEach(binding -> affectedRoles.add(binding.role()));
+        boolean removed = serviceBindings.removeIf(binding -> binding.pos().equals(pos));
+        affectedRoles.forEach(this::promoteFirstBinding);
+        return removed;
+    }
+
+    public void replaceServiceBindings(List<RestaurantServiceBinding> bindings) {
+        serviceBindings.clear();
+        if (bindings != null) {
+            for (RestaurantServiceBinding binding : bindings) {
+                if (binding != null && serviceBindings.stream().noneMatch(existing -> existing.pos().equals(binding.pos()))) {
+                    serviceBindings.add(binding);
+                }
+            }
+        }
+        for (RestaurantServiceRole role : RestaurantServiceRole.values()) {
+            normalizePrimaryBinding(role);
         }
     }
 
@@ -164,10 +295,160 @@ public class Restaurant {
         }
     }
 
+    public List<RestrictedArea> getRestrictedAreas() {
+        return Collections.unmodifiableList(restrictedAreas);
+    }
+
+    public boolean addRestrictedArea(RestrictedArea area) {
+        if (area == null || restrictedAreas.size() >= MAX_RESTRICTED_AREAS) {
+            return false;
+        }
+        restrictedAreas.removeIf(existing -> existing.areaId().equals(area.areaId()));
+        restrictedAreas.add(area);
+        return true;
+    }
+
+    public boolean removeRestrictedArea(UUID areaId) {
+        return areaId != null && restrictedAreas.removeIf(area -> area.areaId().equals(areaId));
+    }
+
+    public Optional<RestrictedArea> findRestrictedAreaAt(BlockPos pos) {
+        if (pos == null) {
+            return Optional.empty();
+        }
+        return restrictedAreas.stream().filter(area -> area.contains(pos)).findFirst();
+    }
+
+    public boolean removeRestrictedAreaAt(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        for (int i = restrictedAreas.size() - 1; i >= 0; i--) {
+            if (restrictedAreas.get(i).contains(pos)) {
+                restrictedAreas.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void replaceRestrictedAreas(List<RestrictedArea> areas) {
+        restrictedAreas.clear();
+        if (areas != null) {
+            for (RestrictedArea area : areas) {
+                if (area != null && restrictedAreas.size() < MAX_RESTRICTED_AREAS) {
+                    restrictedAreas.add(area);
+                }
+            }
+        }
+    }
+
+    public boolean isPositionRestricted(BlockPos pos) {
+        if (pos == null || restrictedAreas.isEmpty()) {
+            return false;
+        }
+        for (RestrictedArea area : restrictedAreas) {
+            if (area.contains(pos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isPositionRestricted(double x, double y, double z) {
+        if (restrictedAreas.isEmpty()) {
+            return false;
+        }
+        for (RestrictedArea area : restrictedAreas) {
+            if (area.contains(x, y, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void updateAnchor(BlockPos signPos, AABB bounds) {
         this.signPos = signPos;
         this.bounds = bounds;
+        this.layoutMode = RestaurantLayoutMode.ROOM;
         this.active = true;
+    }
+
+    /** Switches to manual layout while preserving existing service bindings, seating links, and open state. */
+    public void switchToManualLayout() {
+        this.layoutMode = RestaurantLayoutMode.MANUAL;
+        this.bounds = manualAnchorBounds(this.signPos);
+    }
+
+    public void updateManualAnchor(BlockPos signPos) {
+        this.signPos = signPos.immutable();
+        this.bounds = manualAnchorBounds(signPos);
+        this.layoutMode = RestaurantLayoutMode.MANUAL;
+        this.active = true;
+        this.open = false;
+    }
+
+    private static AABB manualAnchorBounds(BlockPos signPos) {
+        return new AABB(signPos, signPos.offset(1, 1, 1));
+    }
+
+    private void replaceRoleWithSingleBinding(RestaurantServiceRole role, BlockPos pos) {
+        serviceBindings.removeIf(binding -> binding.role() == role);
+        if (pos != null) {
+            serviceBindings.removeIf(binding -> binding.pos().equals(pos));
+            serviceBindings.add(new RestaurantServiceBinding(role, pos, true));
+        }
+    }
+
+    private void demotePrimaryBinding(RestaurantServiceRole role) {
+        for (int i = 0; i < serviceBindings.size(); i++) {
+            RestaurantServiceBinding binding = serviceBindings.get(i);
+            if (binding.role() == role && binding.primary()) {
+                serviceBindings.set(i, new RestaurantServiceBinding(role, binding.pos(), false));
+            }
+        }
+    }
+
+    private void promoteFirstBinding(RestaurantServiceRole role) {
+        if (serviceBindings.stream().anyMatch(binding -> binding.role() == role && binding.primary())) {
+            return;
+        }
+        for (int i = 0; i < serviceBindings.size(); i++) {
+            RestaurantServiceBinding binding = serviceBindings.get(i);
+            if (binding.role() == role) {
+                serviceBindings.set(i, new RestaurantServiceBinding(role, binding.pos(), true));
+                return;
+            }
+        }
+    }
+
+    private void normalizePrimaryBinding(RestaurantServiceRole role) {
+        boolean foundPrimary = false;
+        for (int i = 0; i < serviceBindings.size(); i++) {
+            RestaurantServiceBinding binding = serviceBindings.get(i);
+            if (binding.role() != role || !binding.primary()) {
+                continue;
+            }
+            if (foundPrimary) {
+                serviceBindings.set(i, new RestaurantServiceBinding(role, binding.pos(), false));
+            } else {
+                foundPrimary = true;
+            }
+        }
+        if (!foundPrimary) {
+            promoteFirstBinding(role);
+        }
+    }
+
+    private static List<RestaurantServiceBinding> legacyServiceBindings(BlockPos doorBellPos, BlockPos counterPos) {
+        List<RestaurantServiceBinding> bindings = new ArrayList<>();
+        if (doorBellPos != null) {
+            bindings.add(new RestaurantServiceBinding(RestaurantServiceRole.DOOR_BELL, doorBellPos, true));
+        }
+        if (counterPos != null && !counterPos.equals(doorBellPos)) {
+            bindings.add(new RestaurantServiceBinding(RestaurantServiceRole.CASH_REGISTER, counterPos, true));
+        }
+        return bindings;
     }
 
     public int getReputation() {

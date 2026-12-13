@@ -23,6 +23,7 @@ public class ModCreativeTabs {
                         output.accept(ModItems.DOOR_BELL.get());
                         output.accept(ModItems.RESTAURANT_MENU.get());
                         output.accept(ModItems.TABLE_LINK_TOOL.get());
+                        output.accept(ModItems.RESTAURANT_AREA_TOOL.get());
                         output.accept(ModItems.TAKEOUT_PACKAGE.get());
                     })
                     .build()

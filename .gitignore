@@ -5,6 +5,7 @@ out/
 
 *.class
 *.log
+*.log.gz
 
 # IDE metadata
 .idea/

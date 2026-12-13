@@ -1,8 +1,11 @@
 package com.restaurantmanager.seating;
 
 import com.restaurantmanager.network.ModNetwork;
+import com.restaurantmanager.network.packet.RestrictedAreasPacket;
 import com.restaurantmanager.network.packet.SeatingOutlinesPacket;
+import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestrictedArea;
 import com.restaurantmanager.setup.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -24,8 +27,11 @@ import java.util.UUID;
 /** Supplies the client overlay instead of continuously spawning marker particles. */
 public class SeatingDebugEvents {
     public static final double RANGE = 24.0;
+    public static final double AREA_RANGE = 72.0;
     private final Map<UUID, SeatingOutlinesPacket> lastSent = new HashMap<>();
     private final Map<UUID, ServerPlayer> viewers = new HashMap<>();
+    private final Map<UUID, RestrictedAreasPacket> lastAreaSent = new HashMap<>();
+    private final Map<UUID, ServerPlayer> areaViewers = new HashMap<>();
 
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
@@ -33,24 +39,62 @@ public class SeatingDebugEvents {
             return;
         }
         Set<UUID> holding = new HashSet<>();
+        Set<UUID> holdingArea = new HashSet<>();
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
-            if (!isHoldingTool(player.getMainHandItem()) && !isHoldingTool(player.getOffhandItem())) {
-                continue;
+            if (isHoldingTool(player.getMainHandItem()) || isHoldingTool(player.getOffhandItem())) {
+                holding.add(player.getUUID());
+                SeatingOutlinesPacket snapshot = snapshot(player.serverLevel(), player.blockPosition());
+                boolean newViewer = viewers.put(player.getUUID(), player) != player;
+                if (newViewer || !snapshot.equals(lastSent.get(player.getUUID()))) {
+                    lastSent.put(player.getUUID(), snapshot);
+                    ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+                }
             }
-            holding.add(player.getUUID());
-            SeatingOutlinesPacket snapshot = snapshot(player.serverLevel(), player.blockPosition());
-            boolean newViewer = viewers.put(player.getUUID(), player) != player;
-            if (newViewer || !snapshot.equals(lastSent.get(player.getUUID()))) {
-                lastSent.put(player.getUUID(), snapshot);
-                ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+            if (isHoldingAreaTool(player.getMainHandItem()) || isHoldingAreaTool(player.getOffhandItem())) {
+                holdingArea.add(player.getUUID());
+                RestrictedAreasPacket areaSnapshot = areaSnapshot(player.serverLevel(), player.blockPosition());
+                boolean newAreaViewer = areaViewers.put(player.getUUID(), player) != player;
+                if (newAreaViewer || !areaSnapshot.equals(lastAreaSent.get(player.getUUID()))) {
+                    lastAreaSent.put(player.getUUID(), areaSnapshot);
+                    ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), areaSnapshot);
+                }
             }
         }
         lastSent.keySet().retainAll(holding);
         viewers.keySet().retainAll(holding);
+        lastAreaSent.keySet().retainAll(holdingArea);
+        areaViewers.keySet().retainAll(holdingArea);
     }
 
     public static boolean isHoldingTool(ItemStack stack) {
         return stack.is(ModItems.TABLE_LINK_TOOL.get());
+    }
+
+    public static boolean isHoldingAreaTool(ItemStack stack) {
+        return stack.is(ModItems.RESTAURANT_AREA_TOOL.get());
+    }
+
+    public static RestrictedAreasPacket areaSnapshot(ServerLevel level, BlockPos playerPos) {
+        var entries = new ArrayList<RestrictedAreasPacket.AreaEntry>();
+        for (Restaurant restaurant : RestaurantManager.get(level).getRestaurants()) {
+            if (!restaurant.isActive()) {
+                continue;
+            }
+            for (RestrictedArea area : restaurant.getRestrictedAreas()) {
+                if (entries.size() >= RestrictedAreasPacket.MAX_AREAS) {
+                    break;
+                }
+                if (area.minCorner().distSqr(playerPos) <= AREA_RANGE * AREA_RANGE
+                        || area.maxCorner().distSqr(playerPos) <= AREA_RANGE * AREA_RANGE) {
+                    entries.add(new RestrictedAreasPacket.AreaEntry(
+                            area.areaId(), area.minCorner(), area.maxCorner()));
+                }
+            }
+        }
+        entries.sort(Comparator
+                .comparingLong((RestrictedAreasPacket.AreaEntry entry) -> entry.minCorner().asLong())
+                .thenComparingLong(entry -> entry.maxCorner().asLong()));
+        return new RestrictedAreasPacket(level.dimension().location(), entries);
     }
 
     public static SeatingOutlinesPacket snapshot(ServerLevel level, BlockPos playerPos) {

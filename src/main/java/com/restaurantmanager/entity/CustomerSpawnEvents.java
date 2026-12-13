@@ -1,16 +1,16 @@
 package com.restaurantmanager.entity;
 
-import com.restaurantmanager.block.RestaurantSignBlock;
 import com.restaurantmanager.restaurant.Restaurant;
+import com.restaurantmanager.restaurant.RestaurantAreaValidation;
+import com.restaurantmanager.restaurant.RestaurantCapabilities;
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.restaurant.RestaurantManager;
 import com.restaurantmanager.setup.ModEntities;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -25,7 +25,6 @@ public class CustomerSpawnEvents {
     private static final Random RANDOM = new Random();
     private static final int SPAWN_CHECK_INTERVAL_TICKS = 20 * 15;
     private static final double ACTIVE_PLAYER_RADIUS = 128.0;
-    private static final int TAKEOUT_CHANCE_PERCENT = 30;
 
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
@@ -58,13 +57,17 @@ public class CustomerSpawnEvents {
             return;
         }
 
-        BlockState signState = level.getBlockState(signPos);
-        Direction facing = signState.hasProperty(RestaurantSignBlock.FACING) ? signState.getValue(RestaurantSignBlock.FACING) : Direction.NORTH;
-        Optional<BlockPos> spawnPos = findSpawnPos(level, signPos, facing);
+        RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, level);
+        Optional<CustomerServiceType> serviceType = selectService(access.capabilities(), RANDOM.nextInt(100));
+        if (serviceType.isEmpty()) {
+            return;
+        }
+        BlockPos arrivalAnchor = access.arrivalAnchor(restaurant, serviceType.get()).orElse(signPos);
+        Optional<BlockPos> spawnPos = findSpawnPos(level, restaurant, arrivalAnchor);
         if (spawnPos.isEmpty()) {
             return;
         }
-        EntityType<? extends CustomerEntity> customerType = RANDOM.nextInt(100) < TAKEOUT_CHANCE_PERCENT
+        EntityType<? extends CustomerEntity> customerType = serviceType.get() == CustomerServiceType.TAKEOUT
                 ? ModEntities.TAKEOUT_CUSTOMER.get()
                 : ModEntities.DINE_IN_CUSTOMER.get();
         CustomerEntity customer = customerType.spawn(level, spawnPos.get(), MobSpawnType.TRIGGERED);
@@ -74,22 +77,12 @@ public class CustomerSpawnEvents {
         }
     }
 
-    private Optional<BlockPos> findSpawnPos(ServerLevel level, BlockPos signPos, Direction facing) {
-        List<BlockPos> candidates = List.of(
-                signPos.relative(facing).above(),
-                signPos.relative(facing),
-                signPos.relative(facing).relative(facing.getClockWise()).above(),
-                signPos.relative(facing).relative(facing.getCounterClockWise()).above(),
-                signPos.relative(facing, 2).above(),
-                signPos.above()
-        );
-        return candidates.stream().filter(pos -> canSpawnAt(level, pos)).findFirst();
+    public static Optional<CustomerServiceType> selectService(RestaurantCapabilities capabilities, int takeoutRollPercent) {
+        return capabilities == null ? Optional.empty() : capabilities.selectService(takeoutRollPercent);
     }
 
-    private boolean canSpawnAt(ServerLevel level, BlockPos pos) {
-        return level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()
-                && level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()
-                && !level.getBlockState(pos.below()).getCollisionShape(level, pos.below()).isEmpty();
+    private Optional<BlockPos> findSpawnPos(ServerLevel level, Restaurant restaurant, BlockPos anchorPos) {
+        return RestaurantAreaValidation.findValidSpawnCandidates(level, restaurant, anchorPos).stream().findFirst();
     }
 
     private Map<UUID, Integer> countCustomersByRestaurant(ServerLevel level) {
