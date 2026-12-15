@@ -15,10 +15,13 @@ import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.restaurant.RestaurantLayoutMode;
 import com.restaurantmanager.restaurant.RestaurantMenu;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.SeatTableLink;
+import com.restaurantmanager.restaurant.WeatherCondition;
 import com.restaurantmanager.seating.MarkedPoint;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
@@ -117,6 +120,9 @@ public abstract class CustomerEntity extends PathfinderMob {
     private int restaurantSearchCooldown;
     protected int seatSearchCooldown;
     protected int counterSearchCooldown;
+    private int conditionSyncCooldown;
+    private int lastDisplayedTipBonus = -1;
+    private WeatherCondition lastDisplayedExposure = WeatherCondition.CLEAR;
     private boolean leavingClosedRestaurant;
     private boolean reachedLeavingExit;
     protected BlockPos reservedSeatPos;
@@ -368,10 +374,15 @@ public abstract class CustomerEntity extends PathfinderMob {
 
         if (state == CustomerState.REQUESTING || state == CustomerState.WAITING_FOR_PLATE) {
             holdSeatPosition();
-            waitTimer++;
+            WeatherCondition exposedWeather = getExposedWeather();
+            waitTimer += exposedWeather.exposedPatienceTickRate();
+            if (exposedWeather.isAdverse()) {
+                spawnOutdoorWeatherParticles(exposedWeather);
+            }
             if (wrongOrderCooldown > 0) {
                 wrongOrderCooldown--;
             }
+            refreshConditionsDisplayIfNeeded();
             updateFoodWaitPatience();
             if (state == CustomerState.WAITING_FOR_PLATE) {
                 scanForPlateMeal();
@@ -387,6 +398,7 @@ public abstract class CustomerEntity extends PathfinderMob {
             if (wrongOrderCooldown > 0) {
                 wrongOrderCooldown--;
             }
+            refreshConditionsDisplayIfNeeded();
             updateFoodWaitPatience();
             if (waitTimer >= ANGRY_TO_LEAVE_TICKS) {
                 leaveUnserved("Leaving: waited too long.");
@@ -1615,8 +1627,49 @@ public abstract class CustomerEntity extends PathfinderMob {
 
     protected int getScaledReward(int baseReward) {
         int stars = restaurant == null ? 1 : restaurant.getStarRating();
-        int percent = 100 + Math.max(0, stars - 1) * STAR_PRICE_STEP_PERCENT;
+        int tipBonusPercent = getActiveTipBonusPercent();
+        int percent = 100 + Math.max(0, stars - 1) * STAR_PRICE_STEP_PERCENT + tipBonusPercent;
         return Math.max(1, (int) Math.ceil(baseReward * percent / 100.0));
+    }
+
+    protected int getActiveTipBonusPercent() {
+        return RestaurantServiceConditions.tipBonusForCustomer(this.level(), restaurant, reservedSeatPos, serviceType);
+    }
+
+    protected WeatherCondition getExposedWeather() {
+        if (serviceType != CustomerServiceType.DINE_IN || reservedSeatPos == null) {
+            return WeatherCondition.CLEAR;
+        }
+        return RestaurantServiceConditions.getExposedWeather(this.level(), reservedSeatPos);
+    }
+
+    private void refreshConditionsDisplayIfNeeded() {
+        if (++conditionSyncCooldown < 40) {
+            return;
+        }
+        conditionSyncCooldown = 0;
+        int currentTipBonus = getActiveTipBonusPercent();
+        WeatherCondition currentExposure = getExposedWeather();
+        if (currentTipBonus != lastDisplayedTipBonus || currentExposure != lastDisplayedExposure) {
+            updateRequestName();
+        }
+    }
+
+    private void spawnOutdoorWeatherParticles(WeatherCondition exposedWeather) {
+        if (this.tickCount % 30 != 0 || !(this.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        double x = this.getX();
+        double y = this.getY() + this.getBbHeight() + 0.25;
+        double z = this.getZ();
+        if (exposedWeather == WeatherCondition.SNOW) {
+            serverLevel.sendParticles(ParticleTypes.SNOWFLAKE, x, y, z, 2, 0.2, 0.1, 0.2, 0.01);
+        } else {
+            serverLevel.sendParticles(ParticleTypes.SPLASH, x, y, z, 3, 0.2, 0.1, 0.2, 0.02);
+        }
+        if (patience == CustomerPatience.IMPATIENT || patience == CustomerPatience.ANGRY) {
+            serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER, x, y + 0.1, z, 1, 0.15, 0.1, 0.15, 0.0);
+        }
     }
 
     private void setPatience(CustomerPatience patience) {
@@ -1760,7 +1813,11 @@ public abstract class CustomerEntity extends PathfinderMob {
         String serviceLabel = serviceType == CustomerServiceType.TAKEOUT ? "Takeout" : "Dine-in";
         int stars = restaurant == null ? 1 : restaurant.getStarRating();
         int reward = getScaledReward(request);
-        this.setCustomName(Component.literal(serviceLabel + " - " + patience.getDisplayName()
+        WeatherCondition exposure = getExposedWeather();
+        lastDisplayedTipBonus = getActiveTipBonusPercent();
+        lastDisplayedExposure = exposure;
+        String weatherTag = exposure.isAdverse() ? " [In " + exposure.displayName() + "]" : "";
+        this.setCustomName(Component.literal(serviceLabel + " - " + patience.getDisplayName() + weatherTag
                 + " - " + stars + " stars"
                 + " - Request " + (currentRequestIndex + 1) + "/" + requests.size()
                 + ": " + request.getDescription()

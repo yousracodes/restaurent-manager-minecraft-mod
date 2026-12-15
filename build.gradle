@@ -178,6 +178,13 @@ tasks.register('checkManualRegistrationPhaseSeven', JavaExec) {
     mainClass = 'com.restaurantmanager.restaurant.ManualRegistrationPhaseSevenTest'
 }
 
+// Exercise rush-hour windows, weather/shelter modifiers, and management packet serialization.
+tasks.register('checkRushHoursAndWeather', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.RushHourAndWeatherTest'
+}
+
 tasks.named('check') {
     dependsOn tasks.named('checkCustomerWaypoints')
     dependsOn tasks.named('checkManualRegistrationPhaseOne')
@@ -187,4 +194,5 @@ tasks.named('check') {
     dependsOn tasks.named('checkManualRegistrationPhaseFive')
     dependsOn tasks.named('checkManualRegistrationPhaseSix')
     dependsOn tasks.named('checkManualRegistrationPhaseSeven')
+    dependsOn tasks.named('checkRushHoursAndWeather')
 }

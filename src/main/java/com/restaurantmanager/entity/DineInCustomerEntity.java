@@ -6,7 +6,10 @@ import com.restaurantmanager.item.PlateItem;
 import com.restaurantmanager.restaurant.RestaurantManager;
 import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.restaurant.RestaurantLayoutMode;
+import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.SeatTableLink;
+import com.restaurantmanager.restaurant.WeatherCondition;
+import com.restaurantmanager.setup.RestaurantConfig;
 import com.restaurantmanager.seating.MarkedPoint;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
 import net.minecraft.core.BlockPos;
@@ -25,6 +28,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -195,7 +199,15 @@ public class DineInCustomerEntity extends CustomerEntity {
         }
 
         RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, serverLevel);
-        Optional<SeatTableLink> linkedSeat = access.seatTableLinks().stream()
+        boolean preferSheltered = RestaurantConfig.isWeatherEffectsEnabled()
+                && WeatherCondition.inspect(serverLevel, restaurant.getDoorBellPos().orElse(restaurant.getSignPos())).isAdverse();
+        List<SeatTableLink> seatCandidates = access.seatTableLinks();
+        if (preferSheltered && seatCandidates.size() > 1) {
+            seatCandidates = seatCandidates.stream()
+                    .sorted(Comparator.comparing(link -> !RestaurantServiceConditions.isSeatSheltered(serverLevel, link.getChairPos())))
+                    .toList();
+        }
+        Optional<SeatTableLink> linkedSeat = seatCandidates.stream()
                 .filter(link -> RestaurantSeatingApi.occupySeat(link.getChairPos(), this.getUUID(), serverLevel))
                 .findFirst();
         if (linkedSeat.isPresent()) {

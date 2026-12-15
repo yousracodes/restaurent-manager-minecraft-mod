@@ -5,7 +5,10 @@ import com.restaurantmanager.restaurant.MenuCategory;
 import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantLayoutMode;
 import com.restaurantmanager.restaurant.RestaurantMenu;
+import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.RestaurantSetupStatus;
+import com.restaurantmanager.restaurant.ServicePeriod;
+import com.restaurantmanager.restaurant.WeatherCondition;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
@@ -41,6 +44,7 @@ public class OpenRestaurantManagementPacket {
     private final String feedbackMessage;
     private final boolean feedbackSuccess;
     private final RestaurantSetupStatus setupStatus;
+    private final RestaurantServiceConditions serviceConditions;
 
     public OpenRestaurantManagementPacket(BlockPos signPos, Restaurant restaurant) {
         this(signPos, restaurant, null, null, false, "", true);
@@ -69,7 +73,8 @@ public class OpenRestaurantManagementPacket {
                 openSetupTab,
                 feedbackMessage,
                 feedbackSuccess,
-                level == null ? RestaurantSetupStatus.empty() : RestaurantSetupStatus.inspect(restaurant, level)
+                level == null ? RestaurantSetupStatus.empty() : RestaurantSetupStatus.inspect(restaurant, level),
+                level == null ? RestaurantServiceConditions.normal() : RestaurantServiceConditions.inspect(restaurant, level)
         );
     }
 
@@ -96,6 +101,18 @@ public class OpenRestaurantManagementPacket {
                                           String[] menuTitles, int[] menuItemCounts, boolean canEdit,
                                           boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
                                           RestaurantSetupStatus setupStatus) {
+        this(signPos, open, name, ownerName, reputation, starRating, customersServed, ordersCompleted, ordersFailed,
+                customersLost, moneyEarned, menuTitle, menuItemCount, menuTitles, menuItemCounts, canEdit,
+                openSetupTab, feedbackMessage, feedbackSuccess, setupStatus, RestaurantServiceConditions.normal());
+    }
+
+    public OpenRestaurantManagementPacket(BlockPos signPos, boolean open, String name, String ownerName, int reputation, int starRating,
+                                          int customersServed, int ordersCompleted, int ordersFailed,
+                                          int customersLost, int moneyEarned, String menuTitle, int menuItemCount,
+                                          String[] menuTitles, int[] menuItemCounts, boolean canEdit,
+                                          boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
+                                          RestaurantSetupStatus setupStatus,
+                                          RestaurantServiceConditions serviceConditions) {
         this.signPos = signPos;
         this.open = open;
         this.name = name;
@@ -116,6 +133,7 @@ public class OpenRestaurantManagementPacket {
         this.feedbackMessage = feedbackMessage == null ? "" : feedbackMessage;
         this.feedbackSuccess = feedbackSuccess;
         this.setupStatus = setupStatus == null ? RestaurantSetupStatus.empty() : setupStatus;
+        this.serviceConditions = serviceConditions == null ? RestaurantServiceConditions.normal() : serviceConditions;
     }
 
     public static void encode(OpenRestaurantManagementPacket packet, FriendlyByteBuf buffer) {
@@ -141,6 +159,7 @@ public class OpenRestaurantManagementPacket {
         buffer.writeUtf(packet.feedbackMessage, 160);
         buffer.writeBoolean(packet.feedbackSuccess);
         encodeSetupStatus(packet.setupStatus, buffer);
+        encodeServiceConditions(packet.serviceConditions, buffer);
     }
 
     public static OpenRestaurantManagementPacket decode(FriendlyByteBuf buffer) {
@@ -168,6 +187,7 @@ public class OpenRestaurantManagementPacket {
         String feedbackMessage = buffer.readUtf(160);
         boolean feedbackSuccess = buffer.readBoolean();
         RestaurantSetupStatus setupStatus = decodeSetupStatus(buffer);
+        RestaurantServiceConditions serviceConditions = decodeServiceConditions(buffer);
         return new OpenRestaurantManagementPacket(
                 signPos,
                 open,
@@ -188,7 +208,8 @@ public class OpenRestaurantManagementPacket {
                 openSetupTab,
                 feedbackMessage,
                 feedbackSuccess,
-                setupStatus
+                setupStatus,
+                serviceConditions
         );
     }
 
@@ -200,7 +221,7 @@ public class OpenRestaurantManagementPacket {
                         packet.reputation, packet.starRating, packet.customersServed, packet.ordersCompleted, packet.ordersFailed,
                         packet.customersLost, packet.moneyEarned, packet.menuTitle, packet.menuItemCount,
                         packet.menuTitles, packet.menuItemCounts, packet.canEdit, packet.openSetupTab,
-                        packet.feedbackMessage, packet.feedbackSuccess, packet.setupStatus)));
+                        packet.feedbackMessage, packet.feedbackSuccess, packet.setupStatus, packet.serviceConditions)));
         context.setPacketHandled(true);
     }
 
@@ -276,8 +297,44 @@ public class OpenRestaurantManagementPacket {
         );
     }
 
+    private static void encodeServiceConditions(RestaurantServiceConditions conditions, FriendlyByteBuf buffer) {
+        buffer.writeUtf(conditions.period().name(), 32);
+        buffer.writeUtf(conditions.weather().name(), 32);
+        buffer.writeVarInt(conditions.shelteredSeats());
+        buffer.writeVarInt(conditions.totalSeats());
+        buffer.writeVarInt(conditions.tipBonusPercent());
+        buffer.writeVarInt(conditions.capBonus());
+        buffer.writeFloat(conditions.spawnChanceMultiplier());
+        buffer.writeVarInt(conditions.takeoutChancePercent());
+    }
+
+    private static RestaurantServiceConditions decodeServiceConditions(FriendlyByteBuf buffer) {
+        ServicePeriod period = ServicePeriod.byName(buffer.readUtf(32));
+        WeatherCondition weather = WeatherCondition.byName(buffer.readUtf(32));
+        int shelteredSeats = buffer.readVarInt();
+        int totalSeats = buffer.readVarInt();
+        int tipBonusPercent = buffer.readVarInt();
+        int capBonus = buffer.readVarInt();
+        float spawnChanceMultiplier = buffer.readFloat();
+        int takeoutChancePercent = buffer.readVarInt();
+        return new RestaurantServiceConditions(
+                period,
+                weather,
+                shelteredSeats,
+                totalSeats,
+                tipBonusPercent,
+                capBonus,
+                spawnChanceMultiplier,
+                takeoutChancePercent
+        );
+    }
+
     public RestaurantSetupStatus getSetupStatus() {
         return setupStatus;
+    }
+
+    public RestaurantServiceConditions getServiceConditions() {
+        return serviceConditions;
     }
 
     private static String[] readMenuTitles(Restaurant restaurant) {

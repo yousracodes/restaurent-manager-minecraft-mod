@@ -6,6 +6,7 @@ import com.restaurantmanager.network.packet.RestaurantSetupActionPacket;
 import com.restaurantmanager.network.packet.ToggleRestaurantOpenPacket;
 import com.restaurantmanager.restaurant.MenuCategory;
 import com.restaurantmanager.restaurant.RestaurantLayoutMode;
+import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.RestaurantServiceRole;
 import com.restaurantmanager.restaurant.RestaurantSetupActions;
 import com.restaurantmanager.restaurant.RestaurantSetupStatus;
@@ -24,7 +25,9 @@ public class RestaurantManagementScreen extends Screen {
     private static final int MARGIN = 9;
     private static final int CARD_GAP = 4;
     private static final int CARD_HEIGHT = 28;
-    private static final int OVERVIEW_FIRST_CARD_Y = 81;
+    private static final int CONDITIONS_BAR_Y = 69;
+    private static final int CONDITIONS_BAR_HEIGHT = 16;
+    private static final int OVERVIEW_FIRST_CARD_Y = 88;
 
     private static final int SETUP_PANEL_Y = 70;
     private static final int SETUP_PANEL_HEIGHT = 93;
@@ -41,6 +44,8 @@ public class RestaurantManagementScreen extends Screen {
     private static final int CLOSED_RED = 0xFF8B3434;
     private static final int READY_TEXT = 0xFF236627;
     private static final int WARN_TEXT = 0xFF8F3424;
+    private static final int RUSH_TEXT = 0xFF8C4E00;
+    private static final int WEATHER_TEXT = 0xFF1F5D85;
 
     private static final ResourceLocation SIGN_ICON = icon("sign");
     private static final ResourceLocation MENUS_ICON = icon("menus");
@@ -67,6 +72,7 @@ public class RestaurantManagementScreen extends Screen {
     private final int[] menuItemCounts;
     private final boolean canEdit;
     private final RestaurantSetupStatus setupStatus;
+    private final RestaurantServiceConditions serviceConditions;
     private String restaurantName;
     private String feedbackMessage;
     private boolean feedbackSuccess;
@@ -113,6 +119,18 @@ public class RestaurantManagementScreen extends Screen {
                                       String[] menuTitles, int[] menuItemCounts, boolean canEdit,
                                       boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
                                       RestaurantSetupStatus setupStatus) {
+        this(signPos, open, name, ownerName, reputation, starRating, customersServed, ordersCompleted, ordersFailed,
+                customersLost, moneyEarned, menuTitle, menuItemCount, menuTitles, menuItemCounts, canEdit,
+                openSetupTab, feedbackMessage, feedbackSuccess, setupStatus, RestaurantServiceConditions.normal());
+    }
+
+    public RestaurantManagementScreen(BlockPos signPos, boolean open, String name, String ownerName, int reputation, int starRating,
+                                      int customersServed, int ordersCompleted, int ordersFailed,
+                                      int customersLost, int moneyEarned, String menuTitle, int menuItemCount,
+                                      String[] menuTitles, int[] menuItemCounts, boolean canEdit,
+                                      boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
+                                      RestaurantSetupStatus setupStatus,
+                                      RestaurantServiceConditions serviceConditions) {
         super(Component.literal("Restaurant Management"));
         this.signPos = signPos;
         this.open = open;
@@ -138,6 +156,7 @@ public class RestaurantManagementScreen extends Screen {
         this.feedbackMessage = feedbackMessage == null ? "" : feedbackMessage;
         this.feedbackSuccess = feedbackSuccess;
         this.setupStatus = setupStatus == null ? RestaurantSetupStatus.empty() : setupStatus;
+        this.serviceConditions = serviceConditions == null ? RestaurantServiceConditions.normal() : serviceConditions;
         if (!this.setupStatus.bindings().isEmpty()) {
             this.selectedBindingIndex = 0;
         }
@@ -221,7 +240,7 @@ public class RestaurantManagementScreen extends Screen {
         if (this.setupTab) {
             drawSetupSection(graphics, mouseX, mouseY);
         } else {
-            drawSectionTitle(graphics, "OVERVIEW", this.topPos + 70);
+            drawServiceConditionsBanner(graphics);
             drawStats(graphics);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
@@ -280,14 +299,60 @@ public class RestaurantManagementScreen extends Screen {
         graphics.drawString(this.font, Component.literal(title), centerX - titleWidth / 2, y, MUTED_TEXT, false);
     }
 
+    private void drawServiceConditionsBanner(GuiGraphics graphics) {
+        int x = this.leftPos + MARGIN;
+        int y = this.topPos + CONDITIONS_BAR_Y;
+        int width = GUI_WIDTH - MARGIN * 2;
+        CodeGuiTheme.drawInsetPanel(graphics, x, y, width, CONDITIONS_BAR_HEIGHT);
+
+        int accentColor;
+        if (this.serviceConditions.hasOutdoorWeatherWarning()) {
+            accentColor = WARN_TEXT;
+        } else if (this.serviceConditions.period().isRushHour()) {
+            accentColor = RUSH_TEXT;
+        } else if (this.serviceConditions.weather().isAdverse()) {
+            accentColor = WEATHER_TEXT;
+        } else {
+            accentColor = MUTED_TEXT;
+        }
+
+        graphics.fill(x + 5, y + 6, x + 9, y + 10, accentColor);
+
+        String rightText = buildConditionsRightBadge();
+        int rightWidth = rightText.isEmpty() ? 0 : this.font.width(rightText) + 10;
+        String leftText = this.serviceConditions.shortStatusLabel();
+        graphics.drawString(this.font, fitText(leftText, width - 16 - rightWidth), x + 13, y + 4, accentColor, false);
+
+        if (!rightText.isEmpty()) {
+            int rightColor = this.serviceConditions.hasOutdoorWeatherWarning()
+                    ? WARN_TEXT
+                    : (this.serviceConditions.tipBonusPercent() > 0 ? READY_TEXT : MUTED_TEXT);
+            graphics.drawString(this.font, rightText, x + width - this.font.width(rightText) - 5, y + 4, rightColor, false);
+        }
+    }
+
+    private String buildConditionsRightBadge() {
+        List<String> parts = new ArrayList<>();
+        if (this.serviceConditions.tipBonusPercent() > 0) {
+            parts.add("+" + this.serviceConditions.tipBonusPercent() + "% tips");
+        }
+        if (this.serviceConditions.capBonus() > 0) {
+            parts.add("+" + this.serviceConditions.capBonus() + " cap");
+        }
+        if (this.serviceConditions.weather().isAdverse() && this.serviceConditions.totalSeats() > 0) {
+            parts.add(this.serviceConditions.shelteredSeats() + "/" + this.serviceConditions.totalSeats() + " covered");
+        }
+        return parts.isEmpty() ? "Standard rates" : String.join(" | ", parts);
+    }
+
     private void drawStats(GuiGraphics graphics) {
         int contentX = this.leftPos + MARGIN;
         int contentWidth = GUI_WIDTH - MARGIN * 2;
         int halfWidth = (contentWidth - CARD_GAP) / 2;
         int row1 = this.topPos + OVERVIEW_FIRST_CARD_Y;
-        int row2 = row1 + CARD_HEIGHT + 3;
-        int row3 = row2 + CARD_HEIGHT + 3;
-        int row4 = row3 + CARD_HEIGHT + 3;
+        int row2 = row1 + CARD_HEIGHT + 2;
+        int row3 = row2 + CARD_HEIGHT + 2;
+        int row4 = row3 + CARD_HEIGHT + 2;
 
         drawIconStatCard(graphics, contentX, row1, halfWidth, CARD_HEIGHT,
                 MENUS_ICON, "Menus", menuSummary());
@@ -407,6 +472,15 @@ public class RestaurantManagementScreen extends Screen {
             lines.add(Component.literal(this.setupStatus.readinessSummary()));
             if (!this.feedbackMessage.isBlank()) {
                 lines.add(Component.literal(this.feedbackMessage));
+            }
+            graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+            return;
+        }
+        if (!this.setupTab && isInside(mouseX, mouseY, this.leftPos + MARGIN, this.topPos + CONDITIONS_BAR_Y,
+                GUI_WIDTH - MARGIN * 2, CONDITIONS_BAR_HEIGHT)) {
+            List<Component> lines = new ArrayList<>();
+            for (String detail : this.serviceConditions.detailLines()) {
+                lines.add(Component.literal(detail));
             }
             graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
             return;

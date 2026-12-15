@@ -15,8 +15,8 @@ public class TakeoutPackageScreen extends AbstractContainerScreen<TakeoutPackage
         super(menu, inventory, title);
         imageWidth = 256;
         imageHeight = 230;
-        titleLabelX = 48;
-        titleLabelY = 12;
+        titleLabelX = 34;
+        titleLabelY = 11;
         inventoryLabelX = 48;
         inventoryLabelY = 132;
     }

@@ -26,11 +26,19 @@ public record RestaurantCapabilities(boolean dineIn, boolean takeout) {
 
     /**
      * Selects a supported service. The roll is only consulted when both services
-     * are available, preserving the existing 30 percent takeout mix.
+     * are available, preserving the default 30 percent takeout mix.
      */
     public Optional<CustomerServiceType> selectService(int takeoutRollPercent) {
+        return selectService(takeoutRollPercent, RestaurantServiceConditions.DEFAULT_TAKEOUT_CHANCE_PERCENT);
+    }
+
+    /**
+     * Selects a supported service using a dynamic takeout percentage (for rush hours and weather).
+     */
+    public Optional<CustomerServiceType> selectService(int takeoutRollPercent, int takeoutThresholdPercent) {
         if (dineIn && takeout) {
-            return Optional.of(takeoutRollPercent < 30
+            int threshold = Math.max(0, Math.min(100, takeoutThresholdPercent));
+            return Optional.of(takeoutRollPercent < threshold
                     ? CustomerServiceType.TAKEOUT
                     : CustomerServiceType.DINE_IN);
         }

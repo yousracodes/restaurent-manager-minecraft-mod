@@ -57,6 +57,24 @@ public class TakeoutPackageMenu extends AbstractContainerMenu {
         }
     }
 
+    public int getLockedSlot() {
+        return lockedSlot;
+    }
+
+    public int getPackageCapacity() {
+        return PACKAGE_SLOT_COUNT;
+    }
+
+    public int getPackedCount() {
+        int count = 0;
+        for (int i = 0; i < PACKAGE_SLOT_COUNT; i++) {
+            if (!packageContainer.getItem(i).isEmpty()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     @Override
     public boolean stillValid(Player player) {
         ItemStack held = player.getItemInHand(hand);

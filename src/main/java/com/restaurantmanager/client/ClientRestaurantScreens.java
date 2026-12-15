@@ -1,6 +1,7 @@
 package com.restaurantmanager.client;
 
 import com.restaurantmanager.restaurant.MenuCategory;
+import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.RestaurantSetupStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -37,6 +38,18 @@ public class ClientRestaurantScreens {
                                       String[] menuTitles, int[] menuItemCounts, boolean canEdit,
                                       boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
                                       RestaurantSetupStatus setupStatus) {
+        openManagement(signPos, open, name, ownerName, reputation, starRating, customersServed, ordersCompleted, ordersFailed,
+                customersLost, moneyEarned, menuTitle, menuItemCount, menuTitles, menuItemCounts, canEdit,
+                openSetupTab, feedbackMessage, feedbackSuccess, setupStatus, RestaurantServiceConditions.normal());
+    }
+
+    public static void openManagement(BlockPos signPos, boolean open, String name, String ownerName, int reputation, int starRating,
+                                      int customersServed, int ordersCompleted, int ordersFailed,
+                                      int customersLost, int moneyEarned, String menuTitle, int menuItemCount,
+                                      String[] menuTitles, int[] menuItemCounts, boolean canEdit,
+                                      boolean openSetupTab, String feedbackMessage, boolean feedbackSuccess,
+                                      RestaurantSetupStatus setupStatus,
+                                      RestaurantServiceConditions serviceConditions) {
         SeatingOutlines.refreshRestaurantHighlightIfActive(signPos, setupStatus);
         Minecraft minecraft = Minecraft.getInstance();
         boolean preserveSetupTab = openSetupTab
@@ -45,7 +58,8 @@ public class ClientRestaurantScreens {
                 && current.isSetupTabActive());
         minecraft.setScreen(new RestaurantManagementScreen(signPos, open, name, ownerName, reputation, starRating,
                 customersServed, ordersCompleted, ordersFailed, customersLost, moneyEarned, menuTitle, menuItemCount,
-                menuTitles, menuItemCounts, canEdit, preserveSetupTab, feedbackMessage, feedbackSuccess, setupStatus));
+                menuTitles, menuItemCounts, canEdit, preserveSetupTab, feedbackMessage, feedbackSuccess,
+                setupStatus, serviceConditions));
     }
 
     public static void openMenu(BlockPos signPos, MenuCategory category, List<ResourceLocation> items) {
