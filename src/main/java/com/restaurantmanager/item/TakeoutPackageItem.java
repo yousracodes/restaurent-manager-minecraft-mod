@@ -60,7 +60,6 @@ public class TakeoutPackageItem extends Item {
         }
 
         if (player instanceof ServerPlayer serverPlayer) {
-            isolatePackage(player, packageStack);
             NetworkHooks.openScreen(
                     serverPlayer,
                     new SimpleMenuProvider((id, inventory, openedPlayer) -> new TakeoutPackageMenu(id, inventory, hand),
@@ -184,6 +183,9 @@ public class TakeoutPackageItem extends Item {
         tag.remove(FOOD_TAG);
         if (list.isEmpty()) {
             tag.remove(FOODS_TAG);
+            if (tag.isEmpty()) {
+                packageStack.setTag(null);
+            }
         } else {
             tag.put(FOODS_TAG, list);
         }

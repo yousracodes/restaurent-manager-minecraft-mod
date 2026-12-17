@@ -19,8 +19,11 @@ public class TakeoutPackageMenu extends AbstractContainerMenu {
     private final InteractionHand hand;
     private final Container packageContainer;
     private final ItemStack openedPackage;
+    private final boolean openedFromStack;
     private final int lockedSlot;
     private boolean loading = true;
+    private boolean modified;
+    private boolean savedOnClose;
 
     public TakeoutPackageMenu(int containerId, Inventory inventory, FriendlyByteBuf buffer) {
         this(containerId, inventory, buffer.readEnum(InteractionHand.class));
@@ -30,6 +33,7 @@ public class TakeoutPackageMenu extends AbstractContainerMenu {
         super(ModMenus.TAKEOUT_PACKAGE.get(), containerId);
         this.hand = hand;
         this.openedPackage = inventory.player.getItemInHand(hand);
+        this.openedFromStack = this.openedPackage.getCount() > 1;
         this.lockedSlot = hand == InteractionHand.MAIN_HAND ? inventory.selected : 40;
         this.packageContainer = new SimpleContainer(PACKAGE_SLOT_COUNT) {
             @Override
@@ -78,8 +82,8 @@ public class TakeoutPackageMenu extends AbstractContainerMenu {
     @Override
     public boolean stillValid(Player player) {
         ItemStack held = player.getItemInHand(hand);
-        return held.getItem() == ModItems.TAKEOUT_PACKAGE.get()
-                && held.getCount() == 1
+        return !held.isEmpty()
+                && held.getItem() == ModItems.TAKEOUT_PACKAGE.get()
                 && (player.level().isClientSide() || held == openedPackage);
     }
 
@@ -122,13 +126,52 @@ public class TakeoutPackageMenu extends AbstractContainerMenu {
     @Override
     public void removed(Player player) {
         super.removed(player);
-        savePackage(player);
+        if (player.level().isClientSide() || savedOnClose) {
+            return;
+        }
+        savedOnClose = true;
+        if (openedFromStack) {
+            saveStackedPackageOnClose(player);
+        } else {
+            savePackage(player);
+        }
     }
 
     private void savePackage(Player player) {
-        if (!loading && !player.level().isClientSide() && stillValid(player)) {
+        if (loading) {
+            return;
+        }
+        modified = true;
+        if (!openedFromStack && !player.level().isClientSide() && stillValid(player)) {
             TakeoutPackageItem.saveFoods(openedPackage, packageContainer);
         }
+    }
+
+    private void saveStackedPackageOnClose(Player player) {
+        if (!modified) {
+            return;
+        }
+        if (!stillValid(player)) {
+            clearContainer(player, packageContainer);
+            return;
+        }
+
+        ItemStack savedPackage = openedPackage.copyWithCount(1);
+        TakeoutPackageItem.saveFoods(savedPackage, packageContainer);
+
+        if (!TakeoutPackageItem.hasFood(openedPackage) && !TakeoutPackageItem.hasFood(savedPackage)) {
+            return;
+        }
+
+        if (!player.getAbilities().instabuild) {
+            openedPackage.shrink(1);
+        }
+
+        if (!player.getInventory().add(savedPackage)) {
+            player.drop(savedPackage, false);
+        }
+        player.getInventory().setChanged();
+        player.inventoryMenu.broadcastChanges();
     }
 
     private Slot inventorySlot(Inventory inventory, int index, int x, int y) {
