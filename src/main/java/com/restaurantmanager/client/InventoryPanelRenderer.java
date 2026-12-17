@@ -2,6 +2,7 @@ package com.restaurantmanager.client;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 final class InventoryPanelRenderer {
@@ -20,11 +21,14 @@ final class InventoryPanelRenderer {
     private static final int SLOT_DARK = 0xFF5C4A36;
     private static final int SLOT_LIGHT = 0xFFFFE9BB;
     private static final int SLOT_FILL = 0xFFB9A67F;
-    private static final int LEGACY_FRAME_COLOR = 0xFF2E2E2E;
-    private static final int LEGACY_PANEL_COLOR = 0xFFC7C5BF;
-    private static final int LEGACY_SLOT_DARK = 0xFF555555;
-    private static final int LEGACY_SLOT_LIGHT = 0xFFE8E8E8;
-    private static final int LEGACY_SLOT_FILL = 0xFF8B8B8B;
+    private static final ResourceLocation VANILLA_CONTAINER_TEXTURE =
+            new ResourceLocation("textures/gui/container/generic_54.png");
+    private static final int VANILLA_TOP_BORDER_HEIGHT = 4;
+    private static final int VANILLA_INVENTORY_V = 126;
+    private static final int VANILLA_INVENTORY_HEIGHT = 96;
+    private static final int VANILLA_SLOT_OFFSET_X = 8;
+    private static final int VANILLA_SLOT_OFFSET_Y = 18;
+    static final int VANILLA_INVENTORY_LABEL_OFFSET_Y = 11;
 
     private InventoryPanelRenderer() {
     }
@@ -41,18 +45,12 @@ final class InventoryPanelRenderer {
         drawPanel(graphics, gridX, gridY, -1);
     }
 
-    static void drawLegacyContainerPanel(GuiGraphics graphics, int gridX, int gridY) {
-        int slotOffset = -1;
-        int panelX = gridX - PANEL_MARGIN_X + slotOffset;
-        int panelY = gridY - PANEL_MARGIN_Y + slotOffset;
-        graphics.fill(panelX, panelY, panelX + PANEL_WIDTH, panelY + PANEL_HEIGHT, LEGACY_FRAME_COLOR);
-        graphics.fill(panelX + 2, panelY + 2, panelX + PANEL_WIDTH - 2, panelY + PANEL_HEIGHT - 2,
-                LEGACY_PANEL_COLOR);
-
-        for (int displaySlot = 0; displaySlot < DISPLAY_SLOT_COUNT; displaySlot++) {
-            drawLegacySlotBackground(graphics, slotX(gridX, displaySlot) + slotOffset,
-                    slotY(gridY, displaySlot) + slotOffset);
-        }
+    static void drawVanillaContainerPanel(GuiGraphics graphics, int gridX, int gridY) {
+        int panelX = gridX - VANILLA_SLOT_OFFSET_X;
+        int panelY = gridY - VANILLA_SLOT_OFFSET_Y;
+        graphics.blit(VANILLA_CONTAINER_TEXTURE, panelX, panelY, 0, 0, PANEL_WIDTH, VANILLA_TOP_BORDER_HEIGHT);
+        graphics.blit(VANILLA_CONTAINER_TEXTURE, panelX, panelY + VANILLA_TOP_BORDER_HEIGHT,
+                0, VANILLA_INVENTORY_V, PANEL_WIDTH, VANILLA_INVENTORY_HEIGHT);
     }
 
     private static void drawPanel(GuiGraphics graphics, int gridX, int gridY, int slotOffset) {
@@ -71,12 +69,6 @@ final class InventoryPanelRenderer {
         graphics.fill(x, y, x + SLOT_SIZE, y + SLOT_SIZE, SLOT_DARK);
         graphics.fill(x + 1, y + 1, x + SLOT_SIZE, y + SLOT_SIZE, SLOT_LIGHT);
         graphics.fill(x + 1, y + 1, x + SLOT_SIZE - 1, y + SLOT_SIZE - 1, SLOT_FILL);
-    }
-
-    private static void drawLegacySlotBackground(GuiGraphics graphics, int x, int y) {
-        graphics.fill(x, y, x + SLOT_SIZE, y + SLOT_SIZE, LEGACY_SLOT_DARK);
-        graphics.fill(x + 1, y + 1, x + SLOT_SIZE, y + SLOT_SIZE, LEGACY_SLOT_LIGHT);
-        graphics.fill(x + 1, y + 1, x + SLOT_SIZE - 1, y + SLOT_SIZE - 1, LEGACY_SLOT_FILL);
     }
 
     static int slotX(int gridX, int displaySlot) {
