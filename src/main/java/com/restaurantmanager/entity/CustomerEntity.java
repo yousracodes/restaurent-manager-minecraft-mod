@@ -3,6 +3,7 @@ package com.restaurantmanager.entity;
 import com.restaurantmanager.client.ClientCustomerScreens;
 import com.restaurantmanager.block.CashRegisterBlock;
 import com.restaurantmanager.block.PlateBlockEntity;
+import com.restaurantmanager.currency.CurrencyService;
 import com.restaurantmanager.food.FoodRegistryScanner;
 import com.restaurantmanager.food.FoodRequest;
 import com.restaurantmanager.item.PlateItem;
@@ -854,7 +855,7 @@ public abstract class CustomerEntity extends PathfinderMob {
                 .mapToInt(this::getScaledReward)
                 .sum();
         if (player instanceof ServerPlayer serverPlayer && reward > 0) {
-            serverPlayer.getInventory().placeItemBackInInventory(new ItemStack(Items.EMERALD, reward));
+            CurrencyService.payToPlayer(serverPlayer, reward);
         }
         player.displayClientMessage(Component.literal("Takeout accepted. Here's your change."), false);
         TakeoutPackageItem.isolatePackage(player, packageStack);
@@ -1090,7 +1091,7 @@ public abstract class CustomerEntity extends PathfinderMob {
     }
 
     protected void completeCurrentRequest(Player player, int reward, String message) {
-        this.spawnAtLocation(new ItemStack(Items.EMERALD, reward));
+        CurrencyService.dropAtEntity(this, reward);
         if (restaurant != null) {
             restaurant.addOrderCompleted();
             restaurant.addMoneyEarned(reward);
@@ -1103,7 +1104,7 @@ public abstract class CustomerEntity extends PathfinderMob {
     }
 
     protected void completeCurrentRequestFromPlate(int reward) {
-        this.spawnAtLocation(new ItemStack(Items.EMERALD, reward));
+        CurrencyService.dropAtEntity(this, reward);
         if (restaurant != null) {
             restaurant.addOrderCompleted();
             restaurant.addMoneyEarned(reward);
@@ -1136,7 +1137,7 @@ public abstract class CustomerEntity extends PathfinderMob {
         }
 
         int reward = getScaledReward(request);
-        this.spawnAtLocation(new ItemStack(Items.EMERALD, reward));
+        CurrencyService.dropAtEntity(this, reward);
         if (restaurant != null) {
             restaurant.addOrderCompleted();
             restaurant.addMoneyEarned(reward);
@@ -1238,7 +1239,7 @@ public abstract class CustomerEntity extends PathfinderMob {
         }
 
         if (totalReward > 0) {
-            this.spawnAtLocation(new ItemStack(Items.EMERALD, totalReward));
+            CurrencyService.dropAtEntity(this, totalReward);
         }
         if (restaurant != null) {
             for (int i = 0; i < completedRequests; i++) {
@@ -1821,7 +1822,7 @@ public abstract class CustomerEntity extends PathfinderMob {
                 + " - " + stars + " stars"
                 + " - Request " + (currentRequestIndex + 1) + "/" + requests.size()
                 + ": " + request.getDescription()
-                + " (" + reward + " emeralds)"));
+                + " (" + CurrencyService.formatAmount(reward) + ")"));
         this.setCustomNameVisible(true);
         this.entityData.set(ORDER_SUMMARY, buildOrderSummary());
         this.entityData.set(ORDER_ITEM_IDS, buildOrderItemIds());
@@ -1840,7 +1841,7 @@ public abstract class CustomerEntity extends PathfinderMob {
                 lines.add((i + 1) + ". Unavailable");
                 continue;
             }
-            lines.add((i + 1) + ". " + order.getDescription() + " (" + getScaledReward(order) + " emeralds)");
+            lines.add((i + 1) + ". " + order.getDescription() + " (" + CurrencyService.formatAmount(getScaledReward(order)) + ")");
         }
         return String.join("\n", lines);
     }

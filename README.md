@@ -4,6 +4,8 @@ Restaurant Manager is a Minecraft mod that turns a closed room into a working re
 
 The staged design and implementation status for outdoor and manually registered restaurants is documented in [Manual Restaurant Registration](MANUAL_RESTAURANT_REGISTRATION.md).
 
+To pay out in modded coins instead of vanilla emeralds, see [Custom Currency Setup](CURRENCY_SETUP.md).
+
 ## Main Gameplay Loop
 
 1. Build an enclosed restaurant room.

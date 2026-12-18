@@ -1,5 +1,6 @@
 package com.restaurantmanager.client;
 
+import com.restaurantmanager.currency.CurrencyService;
 import com.restaurantmanager.network.ModNetwork;
 import com.restaurantmanager.network.packet.RenameRestaurantPacket;
 import com.restaurantmanager.network.packet.RestaurantSetupActionPacket;
@@ -366,7 +367,7 @@ public class RestaurantManagementScreen extends Screen {
         drawIconStatCard(graphics, contentX, row3, halfWidth, CARD_HEIGHT,
                 GUESTS_ICON, "Guests served", Integer.toString(this.customersServed));
         drawIconStatCard(graphics, contentX + halfWidth + CARD_GAP, row3, halfWidth, CARD_HEIGHT,
-                EARNINGS_ICON, "Money earned", Integer.toString(this.moneyEarned));
+                EARNINGS_ICON, "Money earned", CurrencyService.formatEarnings(this.moneyEarned));
 
         int thirdWidth = (contentWidth - CARD_GAP * 2) / 3;
         drawCompactIconStatCard(graphics, contentX, row4, thirdWidth, CARD_HEIGHT,

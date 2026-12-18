@@ -1,6 +1,7 @@
 package com.restaurantmanager.entity;
 
 import com.restaurantmanager.block.PlateBlockEntity;
+import com.restaurantmanager.currency.CurrencyService;
 import com.restaurantmanager.food.FoodRequest;
 import com.restaurantmanager.item.PlateItem;
 import com.restaurantmanager.restaurant.RestaurantManager;
@@ -104,7 +105,7 @@ public class DineInCustomerEntity extends CustomerEntity {
         }
 
         if (player instanceof ServerPlayer serverPlayer && totalReward > 0) {
-            serverPlayer.getInventory().placeItemBackInInventory(new ItemStack(net.minecraft.world.item.Items.EMERALD, totalReward));
+            CurrencyService.payToPlayer(serverPlayer, totalReward);
         }
         if (restaurant != null) {
             for (int i = 0; i < completedRequests; i++) {

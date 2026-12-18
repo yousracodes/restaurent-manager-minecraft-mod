@@ -1,5 +1,6 @@
 package com.restaurantmanager.restaurant;
 
+import com.restaurantmanager.currency.CurrencyService;
 import com.restaurantmanager.entity.CustomerServiceType;
 import com.restaurantmanager.setup.RestaurantConfig;
 import net.minecraft.core.BlockPos;
@@ -272,7 +273,7 @@ public record RestaurantServiceConditions(
         lines.add("Service Period: " + period.displayName());
         lines.add("Weather: " + weather.displayName());
         if (tipBonusPercent > 0) {
-            lines.add("Active Tip Bonus: +" + tipBonusPercent + "% emeralds");
+            lines.add("Active Tip Bonus: +" + tipBonusPercent + "% " + CurrencyService.getCurrencyLabel());
         } else {
             lines.add("Active Tip Bonus: None");
         }

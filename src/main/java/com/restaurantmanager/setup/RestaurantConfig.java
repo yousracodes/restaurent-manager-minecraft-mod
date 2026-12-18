@@ -2,7 +2,9 @@ package com.restaurantmanager.setup;
 
 import net.minecraftforge.common.ForgeConfigSpec;
 
-/** Server/common configuration for restaurant setup limits, rush hours, and weather effects. */
+import java.util.List;
+
+/** Server/common configuration for restaurant setup limits, rush hours, weather effects, and currency. */
 public final class RestaurantConfig {
     public static final int DEFAULT_MAX_RESTRICTED_AREA_VOLUME = 4096;
     public static final boolean DEFAULT_ENABLE_RUSH_HOURS = true;
@@ -14,6 +16,10 @@ public final class RestaurantConfig {
     public static final int DEFAULT_RAIN_TIP_BONUS_PERCENT = 15;
     public static final int DEFAULT_STORM_TIP_BONUS_PERCENT = 25;
     public static final boolean DEFAULT_ENABLE_OUTDOOR_RAIN_DISCOMFORT = true;
+    public static final boolean DEFAULT_ENABLE_CUSTOM_CURRENCY = false;
+    public static final String DEFAULT_CURRENCY_NAME = "emeralds";
+    public static final double DEFAULT_UNITS_PER_EMERALD = 1.0;
+    public static final List<String> DEFAULT_CURRENCY_DENOMINATIONS = List.of("minecraft:emerald=1");
 
     public static final ForgeConfigSpec SPEC;
     public static final ForgeConfigSpec.IntValue MAX_RESTRICTED_AREA_VOLUME;
@@ -26,6 +32,10 @@ public final class RestaurantConfig {
     public static final ForgeConfigSpec.IntValue RAIN_TIP_BONUS_PERCENT;
     public static final ForgeConfigSpec.IntValue STORM_TIP_BONUS_PERCENT;
     public static final ForgeConfigSpec.BooleanValue ENABLE_OUTDOOR_RAIN_DISCOMFORT;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_CUSTOM_CURRENCY;
+    public static final ForgeConfigSpec.ConfigValue<String> CURRENCY_NAME;
+    public static final ForgeConfigSpec.DoubleValue UNITS_PER_EMERALD;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> CURRENCY_DENOMINATIONS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -66,6 +76,29 @@ public final class RestaurantConfig {
         ENABLE_OUTDOOR_RAIN_DISCOMFORT = builder
                 .comment("Seated customers exposed to rain or storms lose patience faster unless covered by a roof.")
                 .define("enableOutdoorRainDiscomfort", DEFAULT_ENABLE_OUTDOOR_RAIN_DISCOMFORT);
+        builder.pop();
+
+        builder.push("currency");
+        ENABLE_CUSTOM_CURRENCY = builder
+                .comment("Enable custom currency conversion instead of vanilla emeralds.",
+                        "When false (default), customers always pay in vanilla emeralds.")
+                .define("enableCustomCurrency", DEFAULT_ENABLE_CUSTOM_CURRENCY);
+        CURRENCY_NAME = builder
+                .comment("Display name for the custom currency shown in customer orders and restaurant stats (e.g., \"spurs\", \"coins\").")
+                .define("currencyName", DEFAULT_CURRENCY_NAME);
+        UNITS_PER_EMERALD = builder
+                .comment("Conversion rate: how many base currency units equal 1 vanilla emerald reward.",
+                        "Example: 64.0 means 1 emerald = 64 base units (e.g., 1 Cog = 64 Spurs in Create: Numismatics).")
+                .defineInRange("unitsPerEmerald", DEFAULT_UNITS_PER_EMERALD, 0.01, 100000.0);
+        CURRENCY_DENOMINATIONS = builder
+                .comment("Item denominations in the format \"modid:item_id=value\" (value in base currency units).",
+                        "Payouts are automatically broken down into the largest denominations first.",
+                        "Missing or invalid item IDs are ignored; if none are valid, payouts safely fall back to vanilla emeralds.",
+                        "Example (Create: Numismatics): [\"numismatics:sun=4096\", \"numismatics:crown=512\", \"numismatics:cog=64\", \"numismatics:sprocket=16\", \"numismatics:bevel=8\", \"numismatics:spur=1\"]")
+                .defineListAllowEmpty(
+                        List.of("denominations"),
+                        () -> DEFAULT_CURRENCY_DENOMINATIONS,
+                        entry -> entry instanceof String s && !s.isBlank());
         builder.pop();
 
         SPEC = builder.build();
@@ -112,6 +145,44 @@ public final class RestaurantConfig {
 
     public static boolean isOutdoorRainDiscomfortEnabled() {
         return readBoolean(ENABLE_OUTDOOR_RAIN_DISCOMFORT, DEFAULT_ENABLE_OUTDOOR_RAIN_DISCOMFORT);
+    }
+
+    public static boolean isCustomCurrencyEnabled() {
+        return readBoolean(ENABLE_CUSTOM_CURRENCY, DEFAULT_ENABLE_CUSTOM_CURRENCY);
+    }
+
+    public static String getCurrencyName() {
+        try {
+            if (SPEC.isLoaded()) {
+                String value = CURRENCY_NAME.get();
+                if (value != null && !value.isBlank()) {
+                    return value.trim();
+                }
+            }
+        } catch (IllegalStateException ignored) {
+        }
+        return DEFAULT_CURRENCY_NAME;
+    }
+
+    public static double getUnitsPerEmerald() {
+        try {
+            return SPEC.isLoaded() ? UNITS_PER_EMERALD.get() : DEFAULT_UNITS_PER_EMERALD;
+        } catch (IllegalStateException ignored) {
+            return DEFAULT_UNITS_PER_EMERALD;
+        }
+    }
+
+    public static List<? extends String> getCurrencyDenominations() {
+        try {
+            if (SPEC.isLoaded()) {
+                List<? extends String> list = CURRENCY_DENOMINATIONS.get();
+                if (list != null) {
+                    return list;
+                }
+            }
+        } catch (IllegalStateException ignored) {
+        }
+        return DEFAULT_CURRENCY_DENOMINATIONS;
     }
 
     private static int readInt(ForgeConfigSpec.IntValue value, int fallback) {

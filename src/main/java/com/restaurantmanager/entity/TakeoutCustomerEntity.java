@@ -1,5 +1,6 @@
 package com.restaurantmanager.entity;
 
+import com.restaurantmanager.currency.CurrencyService;
 import com.restaurantmanager.food.FoodRequest;
 import com.restaurantmanager.item.TakeoutPackageItem;
 import net.minecraft.network.chat.Component;
@@ -8,7 +9,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -58,7 +58,7 @@ public class TakeoutCustomerEntity extends CustomerEntity {
                 .mapToInt(this::getScaledReward)
                 .sum();
         if (player instanceof ServerPlayer serverPlayer && reward > 0) {
-            serverPlayer.getInventory().placeItemBackInInventory(new ItemStack(Items.EMERALD, reward));
+            CurrencyService.payToPlayer(serverPlayer, reward);
         }
         player.displayClientMessage(Component.literal("Takeout accepted. Here's your change."), false);
         TakeoutPackageItem.isolatePackage(player, packageStack);
