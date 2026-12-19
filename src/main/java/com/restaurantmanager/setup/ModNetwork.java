@@ -1,5 +1,6 @@
 package com.restaurantmanager.network;
 
+import com.restaurantmanager.network.packet.OpenCashRegisterPacket;
 import com.restaurantmanager.network.packet.OpenRestaurantManagementPacket;
 import com.restaurantmanager.network.packet.OpenRestaurantMenuEditorPacket;
 import com.restaurantmanager.network.packet.OpenRestaurantMenuPacket;
@@ -15,6 +16,7 @@ import com.restaurantmanager.network.packet.SaveMenuItemPacket;
 import com.restaurantmanager.network.packet.SaveRestaurantMenuPacket;
 import com.restaurantmanager.network.packet.ServeCustomerPacket;
 import com.restaurantmanager.network.packet.ToggleRestaurantOpenPacket;
+import com.restaurantmanager.network.packet.UpdateCashRegisterPricingPacket;
 import com.restaurantmanager.network.packet.UpdateRestaurantMenuPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.network.NetworkRegistry;
@@ -162,6 +164,22 @@ public class ModNetwork {
                 RestrictedAreasPacket::decode,
                 RestrictedAreasPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+        CHANNEL.registerMessage(
+                nextId(),
+                OpenCashRegisterPacket.class,
+                OpenCashRegisterPacket::encode,
+                OpenCashRegisterPacket::decode,
+                OpenCashRegisterPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+        CHANNEL.registerMessage(
+                nextId(),
+                UpdateCashRegisterPricingPacket.class,
+                UpdateCashRegisterPricingPacket::encode,
+                UpdateCashRegisterPricingPacket::decode,
+                UpdateCashRegisterPricingPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER)
         );
     }
 }

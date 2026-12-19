@@ -212,6 +212,13 @@ tasks.register('checkCurrencyService', JavaExec) {
     mainClass = 'com.restaurantmanager.currency.CurrencyServiceTest'
 }
 
+// Exercise editable menu pricing, discounts, markup tiers, and spawn penalties.
+tasks.register('checkRestaurantPricing', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.restaurantmanager.restaurant.RestaurantPricingTest'
+}
+
 tasks.named('check') {
     dependsOn tasks.named('checkCustomerWaypoints')
     dependsOn tasks.named('checkManualRegistrationPhaseOne')

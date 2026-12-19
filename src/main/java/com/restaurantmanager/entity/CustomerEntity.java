@@ -16,6 +16,7 @@ import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.restaurant.RestaurantLayoutMode;
 import com.restaurantmanager.restaurant.RestaurantMenu;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestaurantPricing;
 import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.SeatTableLink;
 import com.restaurantmanager.restaurant.WeatherCondition;
@@ -126,6 +127,7 @@ public abstract class CustomerEntity extends PathfinderMob {
     private WeatherCondition lastDisplayedExposure = WeatherCondition.CLEAR;
     private boolean leavingClosedRestaurant;
     private boolean reachedLeavingExit;
+    private boolean complainedAboutPrice;
     protected BlockPos reservedSeatPos;
     protected BlockPos reservedQueuePos;
     protected BlockPos reservedCounterPos;
@@ -768,7 +770,11 @@ public abstract class CustomerEntity extends PathfinderMob {
         if (restaurant != null) {
             if (isOrderComplete()) {
                 restaurant.addCustomerServed();
-                restaurant.addReputation(getServiceReputationReward() + restaurant.getVarietyReputationBonus());
+                int rep = getServiceReputationReward() + restaurant.getVarietyReputationBonus();
+                if (complainedAboutPrice) {
+                    rep = Math.max(0, rep - 1);
+                }
+                restaurant.addReputation(rep);
             }
             if (this.level() instanceof ServerLevel serverLevel) {
                 RestaurantManager.get(serverLevel).setDirty();
@@ -822,7 +828,9 @@ public abstract class CustomerEntity extends PathfinderMob {
             ItemStack stack = player.getInventory().getItem(slot);
             if (stack.getItem() == request.getItem()) {
                 stack.shrink(1);
-                completeCurrentRequest(player, getScaledReward(request), "Thank you! Here's your change.");
+                int reward = getScaledReward(request);
+                String response = buildPaymentFeedback(request, reward, "Thank you! Here's your change.");
+                completeCurrentRequest(player, reward, response);
                 return true;
             }
         }
@@ -857,7 +865,8 @@ public abstract class CustomerEntity extends PathfinderMob {
         if (player instanceof ServerPlayer serverPlayer && reward > 0) {
             CurrencyService.payToPlayer(serverPlayer, reward);
         }
-        player.displayClientMessage(Component.literal("Takeout accepted. Here's your change."), false);
+        String response = buildPaymentFeedback(getCurrentRequest(), reward, "Takeout accepted. Here's your change.");
+        player.displayClientMessage(Component.literal(response), false);
         TakeoutPackageItem.isolatePackage(player, packageStack);
         packageStack.shrink(1);
         completeOrderFromContainer();
@@ -1623,14 +1632,89 @@ public abstract class CustomerEntity extends PathfinderMob {
     }
 
     protected int getScaledReward(FoodRequest request) {
-        return request == null ? 1 : getScaledReward(request.getReward());
+        if (request == null) {
+            return 1;
+        }
+        int configuredBase = RestaurantPricing.getConfiguredBasePrice(restaurant, request.getItem(), request.getReward());
+        return getScaledReward(configuredBase);
     }
 
     protected int getScaledReward(int baseReward) {
         int stars = restaurant == null ? 1 : restaurant.getStarRating();
         int tipBonusPercent = getActiveTipBonusPercent();
-        int percent = 100 + Math.max(0, stars - 1) * STAR_PRICE_STEP_PERCENT + tipBonusPercent;
-        return Math.max(1, (int) Math.ceil(baseReward * percent / 100.0));
+        int discountPercent = restaurant == null ? 0 : restaurant.getDiscountPercent();
+        return RestaurantPricing.calculateEffectivePrice(baseReward, stars, tipBonusPercent, discountPercent);
+    }
+
+    protected double getRequestMarkupRatio(FoodRequest request) {
+        if (request == null || restaurant == null) {
+            return 1.0;
+        }
+        int fairBase = Math.max(1, request.getReward());
+        int configuredBase = RestaurantPricing.getConfiguredBasePrice(restaurant, request.getItem(), fairBase);
+        return RestaurantPricing.calculateMarkupRatio(fairBase, configuredBase, restaurant.getDiscountPercent());
+    }
+
+    private String buildPaymentFeedback(FoodRequest request, int reward, String defaultMessage) {
+        double markup = getRequestMarkupRatio(request);
+        RestaurantPricing.PriceTier tier = RestaurantPricing.classifyMarkup(markup);
+        if (tier == RestaurantPricing.PriceTier.OVERPRICED) {
+            complainedAboutPrice = true;
+            return "Paid " + CurrencyService.formatAmount(reward) + "... way too expensive! I might not come back.";
+        }
+        if (tier == RestaurantPricing.PriceTier.HIGH) {
+            complainedAboutPrice = true;
+            return "Here's " + CurrencyService.formatAmount(reward) + ", though your prices are pretty steep.";
+        }
+        if (tier == RestaurantPricing.PriceTier.GREAT_DEAL && restaurant != null && restaurant.getDiscountPercent() > 0) {
+            return "Great deal with the " + restaurant.getDiscountPercent() + "% discount! Thank you!";
+        }
+        return defaultMessage;
+    }
+
+    private void maybeComplainAboutHighPrice(FoodRequest request, int reward) {
+        if (complainedAboutPrice || request == null || restaurant == null || !(this.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        if (state != CustomerState.WAITING_FOR_PLATE && state != CustomerState.WAITING_FOR_PACKAGE) {
+            return;
+        }
+        double markup = getRequestMarkupRatio(request);
+        float chance = RestaurantPricing.complaintChance(markup);
+        if (chance <= 0.0F) {
+            return;
+        }
+        complainedAboutPrice = true;
+        if (markup > RestaurantPricing.OVERPRICED_THRESHOLD) {
+            waitTimer += TICKS_PER_MINUTE * 2;
+        }
+        if (this.random.nextFloat() > chance) {
+            return;
+        }
+
+        String formattedPrice = CurrencyService.formatAmount(reward);
+        String complaint = markup > RestaurantPricing.OVERPRICED_THRESHOLD
+                ? "Customer complains: \"" + request.getDescription() + " for " + formattedPrice + "?! These prices are way too high!\""
+                : "Customer grumbles: \"" + request.getDescription() + " at " + formattedPrice + " feels a bit overpriced...\"";
+
+        double maxDistSqr = 16.0 * 16.0;
+        for (ServerPlayer player : serverLevel.players()) {
+            if (player.isAlive() && !player.isSpectator() && player.distanceToSqr(this) <= maxDistSqr) {
+                player.displayClientMessage(Component.literal(complaint), false);
+            }
+        }
+        serverLevel.sendParticles(
+                ParticleTypes.ANGRY_VILLAGER,
+                this.getX(),
+                this.getY() + this.getBbHeight() + 0.3,
+                this.getZ(),
+                4,
+                0.25,
+                0.2,
+                0.25,
+                0.02
+        );
+        this.playSound(net.minecraft.sounds.SoundEvents.VILLAGER_NO, 0.8F, 1.0F);
     }
 
     protected int getActiveTipBonusPercent() {
@@ -1803,6 +1887,10 @@ public abstract class CustomerEntity extends PathfinderMob {
     protected void faceAssignedTable() {
     }
 
+    public void refreshOrderDisplay() {
+        updateRequestName();
+    }
+
     protected void updateRequestName() {
         FoodRequest request = getCurrentRequest();
         if (request == null) {
@@ -1818,7 +1906,16 @@ public abstract class CustomerEntity extends PathfinderMob {
         lastDisplayedTipBonus = getActiveTipBonusPercent();
         lastDisplayedExposure = exposure;
         String weatherTag = exposure.isAdverse() ? " [In " + exposure.displayName() + "]" : "";
-        this.setCustomName(Component.literal(serviceLabel + " - " + patience.getDisplayName() + weatherTag
+        double markup = getRequestMarkupRatio(request);
+        String priceTag = "";
+        if (markup > RestaurantPricing.OVERPRICED_THRESHOLD) {
+            priceTag = " [Overpriced!]";
+        } else if (markup > RestaurantPricing.HIGH_PRICE_THRESHOLD) {
+            priceTag = " [Pricey]";
+        } else if (restaurant != null && restaurant.getDiscountPercent() > 0) {
+            priceTag = " [-" + restaurant.getDiscountPercent() + "%]";
+        }
+        this.setCustomName(Component.literal(serviceLabel + " - " + patience.getDisplayName() + weatherTag + priceTag
                 + " - " + stars + " stars"
                 + " - Request " + (currentRequestIndex + 1) + "/" + requests.size()
                 + ": " + request.getDescription()
@@ -1827,6 +1924,7 @@ public abstract class CustomerEntity extends PathfinderMob {
         this.entityData.set(ORDER_SUMMARY, buildOrderSummary());
         this.entityData.set(ORDER_ITEM_IDS, buildOrderItemIds());
         this.entityData.set(ORDER_START_INDEX, currentRequestIndex);
+        maybeComplainAboutHighPrice(request, reward);
     }
 
     private String buildOrderSummary() {

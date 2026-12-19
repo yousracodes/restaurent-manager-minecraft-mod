@@ -1,5 +1,6 @@
 package com.restaurantmanager.client;
 
+import com.restaurantmanager.restaurant.CashRegisterData;
 import com.restaurantmanager.restaurant.MenuCategory;
 import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.RestaurantSetupStatus;
@@ -72,5 +73,15 @@ public class ClientRestaurantScreens {
 
     public static void openRestaurantMenuEditor(BlockPos signPos, String title, MenuCategory category, List<ResourceLocation> items) {
         Minecraft.getInstance().setScreen(new MenuItemEditorScreen(signPos, title, category, items));
+    }
+
+    public static void openCashRegister(CashRegisterData data) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen instanceof CashRegisterScreen existing
+                && existing.isSameRegister(data.registerPos())) {
+            existing.applyUpdatedData(data);
+            return;
+        }
+        minecraft.setScreen(new CashRegisterScreen(data));
     }
 }

@@ -420,10 +420,12 @@ public class RestaurantManager extends SavedData {
         compound.put("seatTableLinks", writeSeatTableLinks(restaurant.getSeatTableLinks()));
         compound.put("restrictedAreas", writeRestrictedAreas(restaurant.getRestrictedAreas()));
         compound.put("menus", writeMenus(restaurant.getMenus()));
+        compound.putInt("discountPercent", restaurant.getDiscountPercent());
+        compound.put("customPrices", writeCustomPrices(restaurant.getCustomPrices()));
     }
 
     private static Restaurant restaurantFromCompound(CompoundTag compound) {
-        return new Restaurant(
+        Restaurant restaurant = new Restaurant(
                 compound.getUUID("id"),
                 NbtUtils.readBlockPos(compound.getCompound("signPos")),
                 readAabb(compound.getCompound("bounds")),
@@ -444,6 +446,9 @@ public class RestaurantManager extends SavedData {
                 readSeatTableLinks(compound),
                 readRestrictedAreas(compound)
         );
+        restaurant.setDiscountPercent(compound.getInt("discountPercent"));
+        restaurant.replaceCustomPrices(readCustomPrices(compound));
+        return restaurant;
     }
 
     private static ListTag writeServiceBindings(List<RestaurantServiceBinding> bindings) {
@@ -606,6 +611,39 @@ public class RestaurantManager extends SavedData {
             }
         }
         return items;
+    }
+
+    private static ListTag writeCustomPrices(Map<ResourceLocation, Integer> customPrices) {
+        ListTag list = new ListTag();
+        if (customPrices == null) {
+            return list;
+        }
+        for (Map.Entry<ResourceLocation, Integer> entry : customPrices.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            CompoundTag tag = new CompoundTag();
+            tag.putString("id", entry.getKey().toString());
+            tag.putInt("price", RestaurantPricing.clampCustomPrice(entry.getValue()));
+            list.add(tag);
+        }
+        return list;
+    }
+
+    private static Map<ResourceLocation, Integer> readCustomPrices(CompoundTag compound) {
+        Map<ResourceLocation, Integer> prices = new HashMap<>();
+        if (!compound.contains("customPrices", Tag.TAG_LIST)) {
+            return prices;
+        }
+        ListTag list = compound.getList("customPrices", Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag tag = list.getCompound(i);
+            ResourceLocation id = ResourceLocation.tryParse(tag.getString("id"));
+            if (id != null && tag.contains("price", Tag.TAG_INT)) {
+                prices.put(id, RestaurantPricing.clampCustomPrice(tag.getInt("price")));
+            }
+        }
+        return prices;
     }
 
     private static CompoundTag writeAabb(AABB bounds) {

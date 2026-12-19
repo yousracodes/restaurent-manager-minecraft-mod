@@ -1,13 +1,19 @@
 package com.restaurantmanager.block;
 
+import com.restaurantmanager.network.ModNetwork;
+import com.restaurantmanager.network.packet.OpenCashRegisterPacket;
+import com.restaurantmanager.restaurant.CashRegisterData;
+import com.restaurantmanager.restaurant.Restaurant;
 import com.restaurantmanager.restaurant.RestaurantManager;
 import com.restaurantmanager.restaurant.RestaurantServiceRole;
 import com.restaurantmanager.item.RestaurantServiceBlockItem;
 import com.restaurantmanager.seating.RestaurantSeatingApi;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.network.PacketDistributor;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
@@ -60,26 +66,46 @@ public class CashRegisterBlock extends HorizontalDirectionalBlock {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
                                  InteractionHand hand, BlockHitResult hit) {
         ItemStack held = player.getItemInHand(hand);
-        if (!(held.getItem() instanceof RestaurantServiceBlockItem serviceItem)
-                || serviceItem.getRole() != RestaurantServiceRole.CASH_REGISTER) {
-            return InteractionResult.PASS;
+        if (held.getItem() instanceof RestaurantServiceBlockItem serviceItem
+                && serviceItem.getRole() == RestaurantServiceRole.CASH_REGISTER) {
+            boolean registrationInteraction = player.isShiftKeyDown()
+                    || RestaurantServiceBlockItem.hasRestaurantSelection(held);
+            if (registrationInteraction) {
+                if (level.isClientSide()) {
+                    return InteractionResult.SUCCESS;
+                }
+                if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                    if (player.isShiftKeyDown()) {
+                        RestaurantServiceBlockItem.unbindBlock(
+                                held, RestaurantServiceRole.CASH_REGISTER, pos, serverPlayer, serverLevel);
+                    } else {
+                        RestaurantServiceBlockItem.bindSelectedBlock(
+                                held, RestaurantServiceRole.CASH_REGISTER, pos, serverPlayer, serverLevel);
+                    }
+                }
+                return InteractionResult.CONSUME;
+            }
         }
-        boolean registrationInteraction = player.isShiftKeyDown()
-                || RestaurantServiceBlockItem.hasRestaurantSelection(held);
-        if (!registrationInteraction) {
+
+        if (hand != InteractionHand.MAIN_HAND || player.isShiftKeyDown()) {
             return InteractionResult.PASS;
         }
         if (level.isClientSide()) {
             return InteractionResult.SUCCESS;
         }
         if (level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
-            if (player.isShiftKeyDown()) {
-                RestaurantServiceBlockItem.unbindBlock(
-                        held, RestaurantServiceRole.CASH_REGISTER, pos, serverPlayer, serverLevel);
-            } else {
-                RestaurantServiceBlockItem.bindSelectedBlock(
-                        held, RestaurantServiceRole.CASH_REGISTER, pos, serverPlayer, serverLevel);
+            RestaurantManager manager = RestaurantManager.get(serverLevel);
+            Restaurant restaurant = manager.findServiceBlockOwner(pos)
+                    .or(() -> manager.findByPosition(pos))
+                    .filter(Restaurant::isActive)
+                    .orElse(null);
+            if (restaurant == null) {
+                serverPlayer.displayClientMessage(
+                        Component.literal("This cash register is not linked to an active restaurant."), true);
+                return InteractionResult.CONSUME;
             }
+            CashRegisterData data = CashRegisterData.capture(pos, restaurant, serverLevel, serverPlayer.getUUID());
+            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> serverPlayer), new OpenCashRegisterPacket(data));
         }
         return InteractionResult.CONSUME;
     }

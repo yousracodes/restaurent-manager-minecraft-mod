@@ -1,12 +1,15 @@
 package com.restaurantmanager.restaurant;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.AABB;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -33,6 +36,8 @@ public class Restaurant {
     private final List<RestaurantServiceBinding> serviceBindings = new ArrayList<>();
     private final List<SeatTableLink> seatTableLinks = new ArrayList<>();
     private final List<RestrictedArea> restrictedAreas = new ArrayList<>();
+    private final Map<ResourceLocation, Integer> customPrices = new LinkedHashMap<>();
+    private int discountPercent = 0;
 
     public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
                       int ordersFailed, int customersLost, int moneyEarned, boolean open, String name,
@@ -646,5 +651,53 @@ public class Restaurant {
 
     public void addMoneyEarned(int amount) {
         this.moneyEarned += amount;
+    }
+
+    public int getDiscountPercent() {
+        return discountPercent;
+    }
+
+    public void setDiscountPercent(int discountPercent) {
+        this.discountPercent = RestaurantPricing.clampDiscountPercent(discountPercent);
+    }
+
+    public Map<ResourceLocation, Integer> getCustomPrices() {
+        return Collections.unmodifiableMap(customPrices);
+    }
+
+    public Optional<Integer> getCustomPrice(ResourceLocation itemId) {
+        if (itemId == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(customPrices.get(itemId));
+    }
+
+    public void setCustomPrice(ResourceLocation itemId, int price) {
+        if (itemId == null) {
+            return;
+        }
+        customPrices.put(itemId, RestaurantPricing.clampCustomPrice(price));
+    }
+
+    public boolean clearCustomPrice(ResourceLocation itemId) {
+        if (itemId == null) {
+            return false;
+        }
+        return customPrices.remove(itemId) != null;
+    }
+
+    public void clearAllCustomPrices() {
+        customPrices.clear();
+    }
+
+    public void replaceCustomPrices(Map<ResourceLocation, Integer> prices) {
+        customPrices.clear();
+        if (prices != null) {
+            for (Map.Entry<ResourceLocation, Integer> entry : prices.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    customPrices.put(entry.getKey(), RestaurantPricing.clampCustomPrice(entry.getValue()));
+                }
+            }
+        }
     }
 }

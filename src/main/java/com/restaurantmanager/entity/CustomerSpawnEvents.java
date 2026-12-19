@@ -5,6 +5,7 @@ import com.restaurantmanager.restaurant.RestaurantAreaValidation;
 import com.restaurantmanager.restaurant.RestaurantCapabilities;
 import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.restaurant.RestaurantManager;
+import com.restaurantmanager.restaurant.RestaurantPricing;
 import com.restaurantmanager.restaurant.RestaurantServiceConditions;
 import com.restaurantmanager.restaurant.ServicePeriod;
 import com.restaurantmanager.setup.ModEntities;
@@ -135,11 +136,15 @@ public class CustomerSpawnEvents {
                                   RestaurantServiceConditions conditions) {
         BlockPos signPos = restaurant.getSignPos();
         int stars = restaurant.getStarRating();
+        float priceSpawnMultiplier = RestaurantPricing.calculateRestaurantSpawnMultiplier(restaurant);
         int effectiveCap = conditions.effectiveCustomerCap(getCustomerCap(stars));
+        if (priceSpawnMultiplier < 0.60F) {
+            effectiveCap = Math.max(1, (int) Math.ceil(effectiveCap * priceSpawnMultiplier));
+        }
         if (customerCounts.getOrDefault(restaurant.getId(), 0) >= effectiveCap) {
             return;
         }
-        float effectiveSpawnChance = conditions.effectiveSpawnChance(getSpawnChance(stars));
+        float effectiveSpawnChance = Math.min(1.0F, conditions.effectiveSpawnChance(getSpawnChance(stars)) * priceSpawnMultiplier);
         if (RANDOM.nextFloat() > effectiveSpawnChance) {
             return;
         }
