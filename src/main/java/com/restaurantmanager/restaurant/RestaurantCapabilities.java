@@ -10,10 +10,9 @@ public record RestaurantCapabilities(boolean dineIn, boolean takeout) {
         if (restaurant == null) {
             return new RestaurantCapabilities(false, false);
         }
-        boolean hasArrival = !restaurant.getServiceBindings(RestaurantServiceRole.DOOR_BELL).isEmpty();
         boolean hasSeating = !restaurant.getSeatTableLinks().isEmpty();
         boolean hasRegister = !restaurant.getServiceBindings(RestaurantServiceRole.CASH_REGISTER).isEmpty();
-        return new RestaurantCapabilities(hasArrival && hasSeating, hasRegister);
+        return new RestaurantCapabilities(hasSeating, hasRegister);
     }
 
     public boolean canOpen() {

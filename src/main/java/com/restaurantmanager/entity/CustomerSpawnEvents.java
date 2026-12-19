@@ -159,7 +159,9 @@ public class CustomerSpawnEvents {
             return;
         }
         BlockPos arrivalAnchor = access.arrivalAnchor(restaurant, serviceType.get()).orElse(signPos);
-        Optional<BlockPos> spawnPos = findSpawnPos(level, restaurant, arrivalAnchor);
+        Optional<BlockPos> spawnPos = access.pickApproachPos(RANDOM)
+                .filter(pos -> RestaurantAreaValidation.isValidSpawnPos(level, restaurant, pos))
+                .or(() -> findSpawnPos(level, restaurant, arrivalAnchor));
         if (spawnPos.isEmpty()) {
             return;
         }

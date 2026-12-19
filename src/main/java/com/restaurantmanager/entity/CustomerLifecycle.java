@@ -1,5 +1,6 @@
 package com.restaurantmanager.entity;
 
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.UUID;
@@ -27,6 +28,7 @@ public final class CustomerLifecycle {
         if (level == null || restaurantId == null) {
             return 0;
         }
+        RestaurantCustomerAccess.invalidate(restaurantId);
         int count = 0;
         for (var entity : level.getEntities().getAll()) {
             if (entity instanceof CustomerEntity customer && restaurantId.equals(customer.getRestaurantId())) {

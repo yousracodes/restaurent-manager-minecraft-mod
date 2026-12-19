@@ -15,6 +15,7 @@ import net.minecraft.world.phys.Vec3;
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -23,6 +24,9 @@ import java.util.Set;
 public final class RestaurantAreaValidation {
     private static final int MAX_REACHABILITY_VISITED_NODES = 16384;
     private static final double MAX_REACHABILITY_RANGE_SQR = 72.0 * 72.0;
+    private static final int APPROACH_IDEAL_FORWARD = 4;
+    private static final int APPROACH_MIN_SPACING_SQR = 2 * 2;
+    private static final int MAX_APPROACH_POINTS = 6;
 
     private RestaurantAreaValidation() {
     }
@@ -32,10 +36,19 @@ public final class RestaurantAreaValidation {
             boolean hasTakeoutSpawn,
             Set<BlockPos> reachableDoorBells,
             Set<BlockPos> reachableCashRegisters,
-            Set<BlockPos> reachableSeats
+            Set<BlockPos> reachableSeats,
+            List<BlockPos> approachPoints
     ) {
+        public ReachabilityReport(boolean hasDineInSpawn,
+                                  boolean hasTakeoutSpawn,
+                                  Set<BlockPos> reachableDoorBells,
+                                  Set<BlockPos> reachableCashRegisters,
+                                  Set<BlockPos> reachableSeats) {
+            this(hasDineInSpawn, hasTakeoutSpawn, reachableDoorBells, reachableCashRegisters, reachableSeats, List.of());
+        }
+
         public boolean isDineInReachable() {
-            return hasDineInSpawn && !reachableDoorBells.isEmpty() && !reachableSeats.isEmpty();
+            return hasDineInSpawn && !reachableSeats.isEmpty();
         }
 
         public boolean isTakeoutReachable() {
@@ -135,17 +148,22 @@ public final class RestaurantAreaValidation {
             for (SeatTableLink link : seatLinks) {
                 seatChairs.add(link.getChairPos());
             }
+            BlockPos anchor = !doorBells.isEmpty()
+                    ? doorBells.get(0)
+                    : restaurant.getSignPos();
+            List<BlockPos> approachPoints = findApproachPoints(level, restaurant, anchor, null);
             return new ReachabilityReport(
                     true,
                     true,
                     Set.copyOf(doorBells),
                     Set.copyOf(cashRegisters),
-                    Set.copyOf(seatChairs)
+                    Set.copyOf(seatChairs),
+                    approachPoints
             );
         }
 
         List<BlockPos> dineInSpawns = collectSpawnCandidates(level, restaurant, doorBells, restaurant.getSignPos());
-        List<BlockPos> takeoutSpawns = !doorBells.isEmpty() && !dineInSpawns.isEmpty()
+        List<BlockPos> takeoutSpawns = !dineInSpawns.isEmpty()
                 ? dineInSpawns
                 : collectSpawnCandidates(level, restaurant,
                 !cashRegisters.isEmpty() ? cashRegisters : doorBells, restaurant.getSignPos());
@@ -213,13 +231,124 @@ public final class RestaurantAreaValidation {
             }
         }
 
+        BlockPos approachAnchor = !doorBells.isEmpty()
+                ? doorBells.get(0)
+                : restaurant.getSignPos();
+        Set<BlockPos> combinedReachable = dineInReachable.isEmpty() ? takeoutReachable : dineInReachable;
+        List<BlockPos> approachPoints = findApproachPoints(level, restaurant, approachAnchor, combinedReachable);
+
         return new ReachabilityReport(
                 !dineInSpawns.isEmpty(),
                 !takeoutSpawns.isEmpty(),
                 Set.copyOf(reachableBells),
                 Set.copyOf(reachableRegisters),
-                Set.copyOf(reachableSeats)
+                Set.copyOf(reachableSeats),
+                approachPoints
         );
+    }
+
+    /**
+     * Picks walkable, non-restricted approach/departure points ~4 blocks in front of the
+     * anchor (Door Bell if placed, otherwise the Restaurant Sign) so customers spawn naturally
+     * in front of the restaurant and walk in to seats or the cash register.
+     */
+    public static List<BlockPos> findApproachPoints(ServerLevel level,
+                                                    Restaurant restaurant,
+                                                    BlockPos anchorPos,
+                                                    @Nullable Set<BlockPos> reachableSet) {
+        if (level == null || restaurant == null || anchorPos == null || !level.hasChunkAt(anchorPos)) {
+            return List.of();
+        }
+        SeatingMarkSavedData marks = SeatingMarkSavedData.get(level);
+        Direction facing = resolveAnchorFacing(level, anchorPos);
+        Direction right = facing.getClockWise();
+        List<BlockPos> candidates = new ArrayList<>();
+
+        // Prefer spots directly in front of the sign/doorbell (~4 blocks away, slight lateral spread).
+        int[] forwardDistances = {APPROACH_IDEAL_FORWARD, 3, 5, 2};
+        int[] lateralOffsets = {0, -1, 1, -2, 2};
+        for (int forward : forwardDistances) {
+            for (int lateral : lateralOffsets) {
+                BlockPos column = anchorPos.relative(facing, forward).relative(right, lateral);
+                BlockPos walkable = findWalkableAtColumn(level, restaurant, column, marks, reachableSet);
+                if (walkable != null) {
+                    candidates.add(walkable);
+                }
+            }
+        }
+
+        // Fallback: if the front of the sign is walled off or restricted, sample a 4-block ring around it.
+        if (candidates.isEmpty()) {
+            int[] radii = {APPROACH_IDEAL_FORWARD, 3, 5};
+            for (int radius : radii) {
+                for (int step = 0; step < 12; step++) {
+                    double angle = (Math.PI * 2.0 * step) / 12.0;
+                    int x = anchorPos.getX() + (int) Math.round(Math.cos(angle) * radius);
+                    int z = anchorPos.getZ() + (int) Math.round(Math.sin(angle) * radius);
+                    BlockPos column = new BlockPos(x, anchorPos.getY(), z);
+                    BlockPos walkable = findWalkableAtColumn(level, restaurant, column, marks, reachableSet);
+                    if (walkable != null) {
+                        candidates.add(walkable);
+                    }
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            return findValidSpawnCandidates(level, restaurant, anchorPos);
+        }
+
+        List<BlockPos> selected = new ArrayList<>(MAX_APPROACH_POINTS);
+        for (BlockPos candidate : candidates) {
+            boolean tooClose = false;
+            for (BlockPos existing : selected) {
+                if (existing.distSqr(candidate) < APPROACH_MIN_SPACING_SQR) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (!tooClose) {
+                selected.add(candidate);
+                if (selected.size() >= MAX_APPROACH_POINTS) {
+                    break;
+                }
+            }
+        }
+        return List.copyOf(selected);
+    }
+
+    public static Direction resolveAnchorFacing(ServerLevel level, BlockPos anchorPos) {
+        BlockState anchorState = level.getBlockState(anchorPos);
+        if (anchorState.hasProperty(com.restaurantmanager.block.RestaurantSignBlock.FACING)) {
+            return anchorState.getValue(com.restaurantmanager.block.RestaurantSignBlock.FACING);
+        }
+        if (anchorState.hasProperty(DoorBellBlock.FACING)) {
+            return anchorState.getValue(DoorBellBlock.FACING);
+        }
+        if (anchorState.hasProperty(CashRegisterBlock.FACING)) {
+            return anchorState.getValue(CashRegisterBlock.FACING);
+        }
+        return Direction.NORTH;
+    }
+
+    @Nullable
+    private static BlockPos findWalkableAtColumn(ServerLevel level,
+                                                 Restaurant restaurant,
+                                                 BlockPos column,
+                                                 SeatingMarkSavedData marks,
+                                                 @Nullable Set<BlockPos> reachableSet) {
+        int[] yOffsets = {0, -1, 1, -2, -3, -4, -5, -6, 2};
+        for (int dy : yOffsets) {
+            BlockPos pos = column.offset(0, dy, 0);
+            if (!isPassableWalkable(level, restaurant, pos, marks, true)) {
+                continue;
+            }
+            if (reachableSet != null && !reachableSet.isEmpty() && !isTargetReached(pos, reachableSet)) {
+                continue;
+            }
+            return pos.immutable();
+        }
+        return null;
     }
 
     private static boolean isTargetReached(BlockPos target, Set<BlockPos> visited) {
@@ -315,8 +444,8 @@ public final class RestaurantAreaValidation {
 
     private static boolean isBlockPassable(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
-        if (state.getBlock() instanceof DoorBlock) {
-            return true;
+        if (state.getBlock() instanceof DoorBlock door) {
+            return door.type().canOpenByHand() || state.getValue(DoorBlock.OPEN);
         }
         return state.getCollisionShape(level, pos).isEmpty();
     }

@@ -38,6 +38,7 @@ public class Restaurant {
     private final List<RestrictedArea> restrictedAreas = new ArrayList<>();
     private final Map<ResourceLocation, Integer> customPrices = new LinkedHashMap<>();
     private int discountPercent = 0;
+    private int layoutVersion = 0;
 
     public Restaurant(UUID id, BlockPos signPos, AABB bounds, int reputation, int customersServed, int ordersCompleted,
                       int ordersFailed, int customersLost, int moneyEarned, boolean open, String name,
@@ -165,7 +166,19 @@ public class Restaurant {
     }
 
     public void setLayoutMode(RestaurantLayoutMode layoutMode) {
-        this.layoutMode = layoutMode == null ? RestaurantLayoutMode.ROOM : layoutMode;
+        RestaurantLayoutMode next = layoutMode == null ? RestaurantLayoutMode.ROOM : layoutMode;
+        if (this.layoutMode != next) {
+            this.layoutMode = next;
+            bumpLayoutVersion();
+        }
+    }
+
+    public int getLayoutVersion() {
+        return layoutVersion;
+    }
+
+    public void bumpLayoutVersion() {
+        this.layoutVersion++;
     }
 
     public List<RestaurantServiceBinding> getServiceBindings() {
@@ -234,6 +247,7 @@ public class Restaurant {
         }
         boolean resolvedPrimary = primary || getServiceBindings(role).isEmpty();
         serviceBindings.add(new RestaurantServiceBinding(role, pos, resolvedPrimary));
+        bumpLayoutVersion();
     }
 
     public boolean removeServiceBinding(RestaurantServiceRole role, BlockPos pos) {
@@ -245,6 +259,9 @@ public class Restaurant {
         boolean removed = serviceBindings.removeIf(binding -> binding.role() == role && binding.pos().equals(pos));
         if (removed && removedPrimary) {
             promoteFirstBinding(role);
+        }
+        if (removed) {
+            bumpLayoutVersion();
         }
         return removed;
     }
@@ -259,6 +276,9 @@ public class Restaurant {
                 .forEach(binding -> affectedRoles.add(binding.role()));
         boolean removed = serviceBindings.removeIf(binding -> binding.pos().equals(pos));
         affectedRoles.forEach(this::promoteFirstBinding);
+        if (removed) {
+            bumpLayoutVersion();
+        }
         return removed;
     }
 
@@ -274,6 +294,7 @@ public class Restaurant {
         for (RestaurantServiceRole role : RestaurantServiceRole.values()) {
             normalizePrimaryBinding(role);
         }
+        bumpLayoutVersion();
     }
 
     public List<SeatTableLink> getSeatTableLinks() {
@@ -283,10 +304,13 @@ public class Restaurant {
     public void addSeatTableLink(BlockPos chairPos, BlockPos tablePos) {
         seatTableLinks.removeIf(link -> link.hasChair(chairPos));
         seatTableLinks.add(new SeatTableLink(chairPos, tablePos));
+        bumpLayoutVersion();
     }
 
     public void removeSeatTableLinkAt(BlockPos pos) {
-        seatTableLinks.removeIf(link -> link.contains(pos));
+        if (seatTableLinks.removeIf(link -> link.contains(pos))) {
+            bumpLayoutVersion();
+        }
     }
 
     public void replaceSeatTableLinks(List<SeatTableLink> links) {
@@ -298,6 +322,7 @@ public class Restaurant {
                 }
             }
         }
+        bumpLayoutVersion();
     }
 
     public List<RestrictedArea> getRestrictedAreas() {
@@ -310,11 +335,16 @@ public class Restaurant {
         }
         restrictedAreas.removeIf(existing -> existing.areaId().equals(area.areaId()));
         restrictedAreas.add(area);
+        bumpLayoutVersion();
         return true;
     }
 
     public boolean removeRestrictedArea(UUID areaId) {
-        return areaId != null && restrictedAreas.removeIf(area -> area.areaId().equals(areaId));
+        boolean removed = areaId != null && restrictedAreas.removeIf(area -> area.areaId().equals(areaId));
+        if (removed) {
+            bumpLayoutVersion();
+        }
+        return removed;
     }
 
     public Optional<RestrictedArea> findRestrictedAreaAt(BlockPos pos) {
@@ -331,6 +361,7 @@ public class Restaurant {
         for (int i = restrictedAreas.size() - 1; i >= 0; i--) {
             if (restrictedAreas.get(i).contains(pos)) {
                 restrictedAreas.remove(i);
+                bumpLayoutVersion();
                 return true;
             }
         }
@@ -346,14 +377,34 @@ public class Restaurant {
                 }
             }
         }
+        bumpLayoutVersion();
     }
 
     public boolean isPositionRestricted(BlockPos pos) {
         if (pos == null || restrictedAreas.isEmpty()) {
             return false;
         }
-        for (RestrictedArea area : restrictedAreas) {
-            if (area.contains(pos)) {
+        return isPositionRestricted(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    public boolean isPositionRestricted(int x, int y, int z) {
+        if (restrictedAreas.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < restrictedAreas.size(); i++) {
+            if (restrictedAreas.get(i).contains(x, y, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isAdjacentToRestrictedArea(int x, int y, int z) {
+        if (restrictedAreas.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < restrictedAreas.size(); i++) {
+            if (restrictedAreas.get(i).isHorizontallyAdjacent(x, y, z)) {
                 return true;
             }
         }

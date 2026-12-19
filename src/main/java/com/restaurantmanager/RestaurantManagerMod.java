@@ -6,6 +6,7 @@ import com.restaurantmanager.block.RestaurantServiceProtectionEvents;
 import com.restaurantmanager.entity.CustomerEntity;
 import com.restaurantmanager.entity.CustomerSpawnEvents;
 import com.restaurantmanager.network.ModNetwork;
+import com.restaurantmanager.restaurant.RestaurantCustomerAccess;
 import com.restaurantmanager.setup.ModBlocks;
 import com.restaurantmanager.setup.ModBlockEntities;
 import com.restaurantmanager.setup.ModCreativeTabs;
@@ -16,8 +17,10 @@ import com.restaurantmanager.setup.RestaurantConfig;
 import com.restaurantmanager.seating.SeatingDebugEvents;
 import com.restaurantmanager.seating.SeatingBlockEvents;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
@@ -63,5 +66,10 @@ public class RestaurantManagerMod {
         event.put(ModEntities.CUSTOMER.get(), CustomerEntity.createAttributes().build());
         event.put(ModEntities.DINE_IN_CUSTOMER.get(), CustomerEntity.createAttributes().build());
         event.put(ModEntities.TAKEOUT_CUSTOMER.get(), CustomerEntity.createAttributes().build());
+    }
+
+    @SubscribeEvent
+    public void onServerStopped(final ServerStoppedEvent event) {
+        RestaurantCustomerAccess.clearCache();
     }
 }

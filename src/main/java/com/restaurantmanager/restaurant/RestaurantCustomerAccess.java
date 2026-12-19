@@ -9,29 +9,82 @@ import com.restaurantmanager.seating.RestaurantSeatingApi;
 import com.restaurantmanager.setup.ModBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Runtime-validated customer targets for one restaurant. */
+/** Runtime-validated customer targets for one restaurant, cached per restaurant to avoid per-tick BFS. */
 public record RestaurantCustomerAccess(
         List<BlockPos> doorBells,
         List<BlockPos> cashRegisters,
-        List<SeatTableLink> seatTableLinks
+        List<SeatTableLink> seatTableLinks,
+        List<BlockPos> approachPoints
 ) {
+    private static final long CACHE_TTL_TICKS = 60L;
+    private static final Map<CacheKey, CachedAccess> CACHE = new ConcurrentHashMap<>();
+
+    private record CacheKey(ResourceKey<Level> dimension, UUID restaurantId) {
+    }
+
+    private record CachedAccess(long computedAtTick, int layoutVersion, RestaurantCustomerAccess access) {
+    }
+
+    public RestaurantCustomerAccess(List<BlockPos> doorBells,
+                                    List<BlockPos> cashRegisters,
+                                    List<SeatTableLink> seatTableLinks) {
+        this(doorBells, cashRegisters, seatTableLinks, List.of());
+    }
+
     public RestaurantCustomerAccess {
         doorBells = List.copyOf(doorBells);
         cashRegisters = List.copyOf(cashRegisters);
         seatTableLinks = List.copyOf(seatTableLinks);
+        approachPoints = approachPoints == null ? List.of() : List.copyOf(approachPoints);
+    }
+
+    public static void invalidate(UUID restaurantId) {
+        if (restaurantId == null) {
+            return;
+        }
+        CACHE.keySet().removeIf(key -> restaurantId.equals(key.restaurantId()));
+    }
+
+    public static void clearCache() {
+        CACHE.clear();
     }
 
     public static RestaurantCustomerAccess inspect(Restaurant restaurant, ServerLevel level) {
         if (restaurant == null || level == null || !restaurant.isActive()) {
-            return new RestaurantCustomerAccess(List.of(), List.of(), List.of());
+            return new RestaurantCustomerAccess(List.of(), List.of(), List.of(), List.of());
+        }
+        long now = level.getGameTime();
+        int layoutVersion = restaurant.getLayoutVersion();
+        CacheKey key = new CacheKey(level.dimension(), restaurant.getId());
+        CachedAccess cached = CACHE.get(key);
+        if (cached != null
+                && cached.layoutVersion() == layoutVersion
+                && now >= cached.computedAtTick()
+                && (now - cached.computedAtTick()) < CACHE_TTL_TICKS) {
+            return cached.access();
+        }
+
+        RestaurantCustomerAccess computed = inspectFresh(restaurant, level);
+        CACHE.put(key, new CachedAccess(now, restaurant.getLayoutVersion(), computed));
+        return computed;
+    }
+
+    public static RestaurantCustomerAccess inspectFresh(Restaurant restaurant, ServerLevel level) {
+        if (restaurant == null || level == null || !restaurant.isActive()) {
+            return new RestaurantCustomerAccess(List.of(), List.of(), List.of(), List.of());
         }
         RestaurantManager manager = RestaurantManager.get(level);
         if (restaurant.getLayoutMode() == RestaurantLayoutMode.ROOM
@@ -44,6 +97,7 @@ public record RestaurantCustomerAccess(
         List<SeatTableLink> links = restaurant.getSeatTableLinks().stream()
                 .filter(link -> isUsableSeatLink(restaurant, link, level))
                 .toList();
+        List<BlockPos> approaches;
         if (!restaurant.getRestrictedAreas().isEmpty()) {
             RestaurantAreaValidation.ReachabilityReport reachability =
                     RestaurantAreaValidation.inspectReachability(restaurant, level, bells, registers, links);
@@ -52,8 +106,14 @@ public record RestaurantCustomerAccess(
             links = links.stream()
                     .filter(link -> reachability.reachableSeats().contains(link.getChairPos()))
                     .toList();
+            approaches = reachability.approachPoints();
+        } else {
+            BlockPos anchor = !bells.isEmpty()
+                    ? bells.get(0)
+                    : restaurant.getSignPos();
+            approaches = RestaurantAreaValidation.findApproachPoints(level, restaurant, anchor, null);
         }
-        return new RestaurantCustomerAccess(bells, registers, links);
+        return new RestaurantCustomerAccess(bells, registers, links, approaches);
     }
 
     private static List<BlockPos> validServiceBlocks(Restaurant restaurant, RestaurantServiceRole role,
@@ -99,19 +159,32 @@ public record RestaurantCustomerAccess(
     }
 
     public RestaurantCapabilities capabilities() {
-        return new RestaurantCapabilities(!doorBells.isEmpty() && !seatTableLinks.isEmpty(), !cashRegisters.isEmpty());
+        return new RestaurantCapabilities(!seatTableLinks.isEmpty(), !cashRegisters.isEmpty());
     }
 
     public boolean supports(CustomerServiceType serviceType) {
         return capabilities().supports(serviceType);
     }
 
+    public Optional<BlockPos> pickApproachPos(Random random) {
+        if (approachPoints.isEmpty()) {
+            return Optional.empty();
+        }
+        int index = random == null ? 0 : random.nextInt(approachPoints.size());
+        return Optional.of(approachPoints.get(index));
+    }
+
+    public Optional<BlockPos> pickApproachPos(net.minecraft.util.RandomSource random) {
+        if (approachPoints.isEmpty()) {
+            return Optional.empty();
+        }
+        int index = random == null ? 0 : random.nextInt(approachPoints.size());
+        return Optional.of(approachPoints.get(index));
+    }
+
     public Optional<BlockPos> arrivalAnchor(Restaurant restaurant, CustomerServiceType serviceType) {
         if (!doorBells.isEmpty()) {
             return Optional.of(doorBells.get(0));
-        }
-        if (serviceType == CustomerServiceType.TAKEOUT && !cashRegisters.isEmpty()) {
-            return Optional.of(cashRegisters.get(0));
         }
         return restaurant == null ? Optional.empty() : Optional.of(restaurant.getSignPos());
     }

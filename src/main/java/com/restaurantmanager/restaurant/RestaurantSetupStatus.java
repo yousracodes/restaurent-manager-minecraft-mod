@@ -221,7 +221,7 @@ public record RestaurantSetupStatus(
             }
         }
 
-        boolean dineInReady = validDoorBells > 0 && validSeatLinks > 0;
+        boolean dineInReady = validSeatLinks > 0;
         boolean takeoutReady = validCashRegisters > 0;
         String readinessSummary = buildReadinessSummary(
                 dineInReady, takeoutReady, doorBellCount, cashRegisterCount, seatLinkCount,
@@ -328,12 +328,6 @@ public record RestaurantSetupStatus(
                     : "Dine-in and takeout ready.";
         }
         if (takeoutReady) {
-            if (doorBellCount == 0 && seatLinkCount == 0) {
-                return "Takeout ready; dine-in needs a Door Bell and linked chair/table.";
-            }
-            if (doorBellCount == 0) {
-                return "Takeout ready; dine-in needs a Door Bell.";
-            }
             if (seatLinkCount == 0) {
                 return "Takeout ready; dine-in needs at least one linked chair and table.";
             }
@@ -356,7 +350,7 @@ public record RestaurantSetupStatus(
         if (invalidCount > 0) {
             return "Not ready: " + invalidCount + " invalid or missing block(s).";
         }
-        return "Needs a Cash Register for takeout, or a Door Bell and linked chair/table.";
+        return "Needs a Cash Register for takeout, or a linked chair/table for dine-in (Door Bell optional).";
     }
 
     private static boolean hasRoomBounds(AABB bounds) {

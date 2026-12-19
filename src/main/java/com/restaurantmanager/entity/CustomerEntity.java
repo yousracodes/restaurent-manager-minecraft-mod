@@ -102,6 +102,13 @@ public abstract class CustomerEntity extends PathfinderMob {
     private static final double LEAVING_REACHED_DISTANCE_SQR = 4.0;
     private static final double COUNTER_REACHED_DISTANCE_SQR = 1.5;
     private static final double COUNTER_BLOCK_REACHED_DISTANCE_SQR = 4.0;
+    private static final int REPATH_INTERVAL_TICKS = 15;
+    private static final int LEAVING_TIMEOUT_TICKS = 20 * 25;
+    private static final int STUCK_REPATH_TICKS = 40;
+    private static final int STUCK_APPROACH_GIVE_UP_TICKS = 160;
+    private static final int STUCK_LEAVE_DISCARD_TICKS = 160;
+    private static final double MIN_WALK_SPEED_MODIFIER = 0.88;
+    private static final double WALK_SPEED_VARIATION = 0.18;
     private static final int TAKEOUT_COUNTER_SLOT_COUNT = 2;
     private static final Map<CounterSlotKey, UUID[]> TAKEOUT_COUNTER_SLOTS = new HashMap<>();
 
@@ -123,6 +130,12 @@ public abstract class CustomerEntity extends PathfinderMob {
     protected int seatSearchCooldown;
     protected int counterSearchCooldown;
     private int conditionSyncCooldown;
+    private int movementPauseTicks;
+    private int leavingTicks;
+    private int stuckTicks;
+    private double lastStuckCheckX;
+    private double lastStuckCheckZ;
+    private int yieldCheckCooldown;
     private int lastDisplayedTipBonus = -1;
     private WeatherCondition lastDisplayedExposure = WeatherCondition.CLEAR;
     private boolean leavingClosedRestaurant;
@@ -170,7 +183,8 @@ public abstract class CustomerEntity extends PathfinderMob {
     public static AttributeSupplier.Builder createAttributes() {
         return Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 10.0)
-                .add(Attributes.MOVEMENT_SPEED, 0.2);
+                .add(Attributes.MOVEMENT_SPEED, 0.2)
+                .add(Attributes.FOLLOW_RANGE, 64.0);
     }
 
     @Override
@@ -372,6 +386,10 @@ public abstract class CustomerEntity extends PathfinderMob {
             setConfiguredServiceType();
             createRequests();
             state = serviceType == CustomerServiceType.TAKEOUT ? CustomerState.MOVING_TO_COUNTER : CustomerState.ENTERING;
+            movementPauseTicks = 10 + this.random.nextInt(15);
+            if (entranceTarget != null) {
+                this.getLookControl().setLookAt(entranceTarget.x, entranceTarget.y + 1.2, entranceTarget.z);
+            }
             resetPatience();
         }
 
@@ -447,6 +465,9 @@ public abstract class CustomerEntity extends PathfinderMob {
             leavingClosedRestaurant = false;
             closedRestaurantLeaveTimer = 0;
             reachedLeavingExit = false;
+            leavingTicks = 0;
+            stuckTicks = 0;
+            movementPauseTicks = 12 + this.random.nextInt(10);
             prepareToLeave();
             state = CustomerState.LEAVING;
             this.setCustomName(Component.literal("Leaving"));
@@ -458,7 +479,7 @@ public abstract class CustomerEntity extends PathfinderMob {
             if (leavingClosedRestaurant && handleClosedRestaurantLeaving()) {
                 return;
             }
-            if ((exitTarget == null || finalLeaveTarget == null) && this.level() instanceof ServerLevel serverLevel) {
+            if ((exitTarget == null && finalLeaveTarget == null) && this.level() instanceof ServerLevel serverLevel) {
                 updateRestaurantTargets(serverLevel);
             }
             moveAlongLeavingRoute();
@@ -483,24 +504,106 @@ public abstract class CustomerEntity extends PathfinderMob {
         if (counterSearchCooldown > 0) {
             counterSearchCooldown--;
         }
+        if (movementPauseTicks > 0) {
+            movementPauseTicks--;
+        }
+        if (yieldCheckCooldown > 0) {
+            yieldCheckCooldown--;
+        }
+    }
+
+    /** Deterministic per-customer walk speed variation so customers don't march in identical lockstep. */
+    protected double getNaturalWalkSpeed() {
+        long bits = Math.abs(this.getUUID().getLeastSignificantBits() % 1000L);
+        return MIN_WALK_SPEED_MODIFIER + (bits / 1000.0) * WALK_SPEED_VARIATION;
+    }
+
+    protected boolean isMovementPaused() {
+        return movementPauseTicks > 0;
+    }
+
+    /**
+     * Lightweight local doorway yielding: if another moving customer is right in front of us,
+     * the higher-ID customer pauses briefly so they pass cleanly without shoving.
+     */
+    protected boolean checkYieldOrPause() {
+        if (movementPauseTicks > 0) {
+            this.getNavigation().stop();
+            return true;
+        }
+        if (yieldCheckCooldown > 0) {
+            return false;
+        }
+        yieldCheckCooldown = 5;
+        AABB probe = this.getBoundingBox().inflate(0.55, 0.25, 0.55);
+        List<CustomerEntity> nearby = this.level().getEntitiesOfClass(
+                CustomerEntity.class,
+                probe,
+                other -> other != this && other.isAlive() && !other.shouldStaySeated()
+                        && !other.getNavigation().isDone() && other.getId() < this.getId()
+        );
+        if (!nearby.isEmpty()) {
+            movementPauseTicks = 10 + this.random.nextInt(7);
+            this.getNavigation().stop();
+            return true;
+        }
+        return false;
+    }
+
+    protected void trackWalkingProgress() {
+        double dx = this.getX() - lastStuckCheckX;
+        double dz = this.getZ() - lastStuckCheckZ;
+        if (dx * dx + dz * dz < 0.03 * 0.03) {
+            stuckTicks++;
+            if (stuckTicks > 0 && stuckTicks % STUCK_REPATH_TICKS == 0) {
+                if (this.getNavigation() instanceof CustomerNavigation navigation) {
+                    navigation.resetRepathCooldown();
+                }
+                this.getNavigation().stop();
+                onMovementStuck();
+            }
+        } else {
+            stuckTicks = 0;
+            lastStuckCheckX = this.getX();
+            lastStuckCheckZ = this.getZ();
+        }
+    }
+
+    protected void onMovementStuck() {
+    }
+
+    protected boolean moveTowards(Vec3 target, double speed) {
+        if (this.getNavigation() instanceof CustomerNavigation navigation) {
+            return navigation.moveToThrottled(target, speed, REPATH_INTERVAL_TICKS);
+        }
+        return this.getNavigation().moveTo(target.x, target.y, target.z, speed);
     }
 
     private void moveAlongLeavingRoute() {
+        leavingTicks++;
+        if (leavingTicks >= LEAVING_TIMEOUT_TICKS || stuckTicks >= STUCK_LEAVE_DISCARD_TICKS) {
+            this.discard();
+            return;
+        }
+        if (checkYieldOrPause()) {
+            return;
+        }
         Optional<Vec3> leavingTarget = getLeavingTarget();
         if (leavingTarget.isEmpty()) {
-            this.setCustomName(Component.literal(reachedLeavingExit ? "Leaving: no sign" : "Leaving: no doorbell"));
-            this.setCustomNameVisible(true);
+            this.discard();
             return;
         }
 
         Vec3 target = leavingTarget.get();
-        this.getNavigation().moveTo(target.x, target.y, target.z, 1.0);
+        moveTowards(target, getNaturalWalkSpeed());
+        trackWalkingProgress();
         if (this.distanceToSqr(target.x, target.y, target.z) > LEAVING_REACHED_DISTANCE_SQR) {
             return;
         }
 
         if (!reachedLeavingExit && exitTarget != null && finalLeaveTarget != null) {
             reachedLeavingExit = true;
+            stuckTicks = 0;
             this.getNavigation().stop();
             return;
         }
@@ -566,10 +669,10 @@ public abstract class CustomerEntity extends PathfinderMob {
                 this.restaurantId = restaurant.getId();
                 updateRestaurantTargets(serverLevel);
                 restoreReservedCounterAfterLoad();
-                if (state == CustomerState.SPAWN) {
+                if (state == CustomerState.SPAWN && restaurant.isPositionRestricted(this.blockPosition())) {
                     if (entranceTarget != null && !restaurant.isPositionRestricted(BlockPos.containing(entranceTarget))) {
                         this.setPos(entranceTarget.x, entranceTarget.y, entranceTarget.z);
-                    } else if (restaurant.isPositionRestricted(this.blockPosition())) {
+                    } else {
                         this.setPos(restaurant.getSignPos().getX() + 1.5, restaurant.getSignPos().getY(), restaurant.getSignPos().getZ() + 0.5);
                     }
                 }
@@ -611,10 +714,13 @@ public abstract class CustomerEntity extends PathfinderMob {
         Optional<Vec3> roomEntrance = restaurant.getLayoutMode() == RestaurantLayoutMode.ROOM
                 ? RestaurantSeatingApi.findNearestEntrance(center, radius, level).map(MarkedPoint::getInteractionPosition)
                 : Optional.empty();
-        entranceTarget = doorBellTarget.or(() -> takeoutArrival).or(() -> roomEntrance)
-                .orElseGet(() -> Vec3.atBottomCenterOf(restaurant.getSignPos()));
-        exitTarget = doorBellTarget.orElse(null);
-        finalLeaveTarget = getSignLeavingTarget(center, level);
+        Vec3 signExitTarget = getSignLeavingTarget(center, level);
+        entranceTarget = doorBellTarget.or(() -> roomEntrance)
+                .orElse(signExitTarget);
+        exitTarget = doorBellTarget.orElse(signExitTarget);
+        finalLeaveTarget = access.pickApproachPos(this.random)
+                .map(Vec3::atBottomCenterOf)
+                .orElse(signExitTarget);
     }
 
     private void validateReservedTargets(RestaurantCustomerAccess access, ServerLevel level) {
@@ -643,6 +749,13 @@ public abstract class CustomerEntity extends PathfinderMob {
 
     private Vec3 getSignLeavingTarget(BlockPos restaurantCenter, ServerLevel level) {
         BlockPos signPos = restaurant.getSignPos();
+        if (level.hasChunkAt(signPos)) {
+            net.minecraft.core.Direction facing = com.restaurantmanager.restaurant.RestaurantAreaValidation.resolveAnchorFacing(level, signPos);
+            BlockPos front = findGroundedLeavingPos(signPos.relative(facing), level);
+            if (!restaurant.isPositionRestricted(front) && !restaurant.isPositionRestricted(front.above())) {
+                return Vec3.atBottomCenterOf(front);
+            }
+        }
         int dx = Integer.compare(signPos.getX(), restaurantCenter.getX());
         int dz = Integer.compare(signPos.getZ(), restaurantCenter.getZ());
         BlockPos target = Math.abs(signPos.getX() - restaurantCenter.getX()) >= Math.abs(signPos.getZ() - restaurantCenter.getZ())
@@ -651,10 +764,20 @@ public abstract class CustomerEntity extends PathfinderMob {
         return Vec3.atBottomCenterOf(findGroundedLeavingPos(target, level));
     }
 
+    protected boolean handleStuckApproachTimeout() {
+        if (stuckTicks >= STUCK_APPROACH_GIVE_UP_TICKS) {
+            releaseAllReservations();
+            stuckTicks = 0;
+            leaveUnserved("Leaving: path is blocked.");
+            return true;
+        }
+        return false;
+    }
+
     private BlockPos findGroundedLeavingPos(BlockPos pos, ServerLevel level) {
         BlockPos target = pos;
-        for (int i = 0; i < 3 && target.getY() > level.getMinBuildHeight(); i++) {
-            if (!level.getBlockState(target.below()).isAir()) {
+        for (int i = 0; i < 8 && target.getY() > level.getMinBuildHeight(); i++) {
+            if (!level.getBlockState(target.below()).getCollisionShape(level, target.below()).isEmpty()) {
                 return target;
             }
             target = target.below();
@@ -680,9 +803,13 @@ public abstract class CustomerEntity extends PathfinderMob {
     }
 
     public void invalidatePathForRestrictedAreas() {
+        if (this.getNavigation() instanceof CustomerNavigation navigation) {
+            navigation.resetRepathCooldown();
+        }
         this.getNavigation().stop();
         this.seatSearchCooldown = 0;
         this.counterSearchCooldown = 0;
+        this.stuckTicks = 0;
     }
 
     public void leaveBecauseRestaurantClosed() {
@@ -1564,7 +1691,28 @@ public abstract class CustomerEntity extends PathfinderMob {
         }
         double sideX = -dz / length;
         double sideZ = dx / length;
-        return new Vec3(baseTarget.x + sideX, baseTarget.y, baseTarget.z + sideZ);
+        Vec3 primaryOffset = new Vec3(baseTarget.x + sideX, baseTarget.y, baseTarget.z + sideZ);
+        if (isCounterSlotStandable(primaryOffset, serverLevel)) {
+            return primaryOffset;
+        }
+        Vec3 alternateOffset = new Vec3(baseTarget.x - sideX, baseTarget.y, baseTarget.z - sideZ);
+        if (isCounterSlotStandable(alternateOffset, serverLevel)) {
+            return alternateOffset;
+        }
+        return baseTarget;
+    }
+
+    private boolean isCounterSlotStandable(Vec3 candidate, ServerLevel serverLevel) {
+        BlockPos feet = BlockPos.containing(candidate);
+        if (!serverLevel.hasChunkAt(feet)) {
+            return false;
+        }
+        if (restaurant != null && (restaurant.isPositionRestricted(feet) || restaurant.isPositionRestricted(feet.above()))) {
+            return false;
+        }
+        return serverLevel.getBlockState(feet).getCollisionShape(serverLevel, feet).isEmpty()
+                && serverLevel.getBlockState(feet.above()).getCollisionShape(serverLevel, feet.above()).isEmpty()
+                && !serverLevel.getBlockState(feet.below()).getCollisionShape(serverLevel, feet.below()).isEmpty();
     }
 
     protected boolean moveForwardInQueue() {
@@ -1848,9 +1996,14 @@ public abstract class CustomerEntity extends PathfinderMob {
             return;
         }
         this.getNavigation().stop();
-        this.setDeltaMovement(Vec3.ZERO);
-        if (this.distanceToSqr(queueTarget.x, queueTarget.y, queueTarget.z) > 0.5) {
+        double distSqr = this.distanceToSqr(queueTarget.x, queueTarget.y, queueTarget.z);
+        if (distSqr > 2.25) {
             this.setPos(queueTarget.x, queueTarget.y, queueTarget.z);
+            this.setDeltaMovement(Vec3.ZERO);
+        } else if (distSqr > 0.12) {
+            this.getMoveControl().setWantedPosition(queueTarget.x, queueTarget.y, queueTarget.z, 0.7);
+        } else {
+            this.setDeltaMovement(Vec3.ZERO);
         }
     }
 
@@ -1859,9 +2012,14 @@ public abstract class CustomerEntity extends PathfinderMob {
             return;
         }
         this.getNavigation().stop();
-        this.setDeltaMovement(Vec3.ZERO);
-        if (this.distanceToSqr(counterTarget.x, counterTarget.y, counterTarget.z) > 0.5) {
+        double distSqr = this.distanceToSqr(counterTarget.x, counterTarget.y, counterTarget.z);
+        if (distSqr > 2.25) {
             this.setPos(counterTarget.x, counterTarget.y, counterTarget.z);
+            this.setDeltaMovement(Vec3.ZERO);
+        } else if (distSqr > 0.12) {
+            this.getMoveControl().setWantedPosition(counterTarget.x, counterTarget.y, counterTarget.z, 0.7);
+        } else {
+            this.setDeltaMovement(Vec3.ZERO);
         }
         faceReservedCounter();
     }
@@ -1876,12 +2034,7 @@ public abstract class CustomerEntity extends PathfinderMob {
         }
 
         Vec3 counterCenter = Vec3.atCenterOf(reservedCounterPos);
-        double dx = counterCenter.x - this.getX();
-        double dz = counterCenter.z - this.getZ();
-        float yaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
-        this.setYRot(yaw);
-        this.yBodyRot = yaw;
-        this.yHeadRot = yaw;
+        this.getLookControl().setLookAt(counterCenter.x, counterCenter.y + 0.5, counterCenter.z, 18.0F, 18.0F);
     }
 
     protected void faceAssignedTable() {
@@ -1994,15 +2147,23 @@ public abstract class CustomerEntity extends PathfinderMob {
                 return;
             }
 
+            if (customer.checkYieldOrPause()) {
+                return;
+            }
+
             if (customer.state == CustomerState.JOINING_QUEUE) {
                 if (customer.queueTarget == null && !customer.findAndReserveQueueSpot()) {
                     customer.updateNoSeatPatience();
                     return;
                 }
-                customer.getNavigation().moveTo(customer.queueTarget.x, customer.queueTarget.y, customer.queueTarget.z, 1.0);
+                customer.moveTowards(customer.queueTarget, customer.getNaturalWalkSpeed());
+                customer.trackWalkingProgress();
+                if (customer.handleStuckApproachTimeout()) {
+                    return;
+                }
                 if (customer.distanceToSqr(customer.queueTarget.x, customer.queueTarget.y, customer.queueTarget.z) <= 1.0) {
-                    customer.setPos(customer.queueTarget.x, customer.queueTarget.y, customer.queueTarget.z);
                     customer.getNavigation().stop();
+                    customer.stuckTicks = 0;
                     customer.state = CustomerState.WAITING_IN_QUEUE;
                     customer.waitTimer = 0;
                 }
@@ -2031,15 +2192,21 @@ public abstract class CustomerEntity extends PathfinderMob {
             // Check the completed path before moveTo can replace it with a new path.
             boolean reachedSeat = customer.canSitFromHere(approachTarget);
             if (!reachedSeat) {
+                double speed = customer.getNaturalWalkSpeed();
                 if (customer.getNavigation() instanceof CustomerNavigation navigation) {
-                    navigation.moveToExact(approachTarget, 1.0);
+                    navigation.moveToExact(approachTarget, speed);
                 } else {
-                    customer.getNavigation().moveTo(targetX, targetY, targetZ, 1.0);
+                    customer.getNavigation().moveTo(targetX, targetY, targetZ, speed);
+                }
+                customer.trackWalkingProgress();
+                if (customer.handleStuckApproachTimeout()) {
+                    return;
                 }
             }
             if (reachedSeat) {
                 customer.holdSeatPosition();
                 customer.getNavigation().stop();
+                customer.stuckTicks = 0;
                 customer.state = CustomerState.SEATED;
                 customer.waitTimer = 0;
                 customer.state = CustomerState.WAITING_FOR_PLATE;
@@ -2099,6 +2266,9 @@ public abstract class CustomerEntity extends PathfinderMob {
 
         @Override
         public void tick() {
+            if (customer.checkYieldOrPause()) {
+                return;
+            }
             customer.refreshCounterTarget();
             if (customer.counterTarget == null && !customer.findAndReserveCounter()) {
                 if (customer.findAndReserveQueueSpot()) {
@@ -2109,13 +2279,17 @@ public abstract class CustomerEntity extends PathfinderMob {
                 return;
             }
 
-            boolean moving = customer.getNavigation().moveTo(customer.counterTarget.x, customer.counterTarget.y, customer.counterTarget.z, 1.0);
+            boolean moving = customer.moveTowards(customer.counterTarget, customer.getNaturalWalkSpeed());
+            customer.trackWalkingProgress();
+            if (customer.handleStuckApproachTimeout()) {
+                return;
+            }
             boolean reachedTarget = customer.distanceToSqr(customer.counterTarget.x, customer.counterTarget.y, customer.counterTarget.z) <= COUNTER_REACHED_DISTANCE_SQR;
             boolean reachedCounterBlock = customer.reservedCounterPos != null
                     && customer.distanceToSqr(Vec3.atCenterOf(customer.reservedCounterPos)) <= COUNTER_BLOCK_REACHED_DISTANCE_SQR;
             if (reachedTarget || (!moving && reachedCounterBlock) || (customer.getNavigation().isDone() && reachedCounterBlock)) {
-                customer.setPos(customer.counterTarget.x, customer.counterTarget.y, customer.counterTarget.z);
                 customer.getNavigation().stop();
+                customer.stuckTicks = 0;
                 customer.state = CustomerState.WAITING_AT_COUNTER;
                 customer.waitTimer = 0;
                 customer.updateRequestName();

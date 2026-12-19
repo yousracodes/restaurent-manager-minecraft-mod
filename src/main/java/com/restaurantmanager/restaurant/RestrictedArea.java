@@ -30,9 +30,21 @@ public record RestrictedArea(UUID areaId, BlockPos minCorner, BlockPos maxCorner
         if (pos == null) {
             return false;
         }
-        return pos.getX() >= minCorner.getX() && pos.getX() <= maxCorner.getX()
-                && pos.getY() >= minCorner.getY() && pos.getY() <= maxCorner.getY()
-                && pos.getZ() >= minCorner.getZ() && pos.getZ() <= maxCorner.getZ();
+        return contains(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    public boolean contains(int x, int y, int z) {
+        return x >= minCorner.getX() && x <= maxCorner.getX()
+                && y >= minCorner.getY() && y <= maxCorner.getY()
+                && z >= minCorner.getZ() && z <= maxCorner.getZ();
+    }
+
+    /** True if the block is horizontally within 1 block of this cuboid at the same height range. */
+    public boolean isHorizontallyAdjacent(int x, int y, int z) {
+        return y >= minCorner.getY() && y <= maxCorner.getY()
+                && x >= minCorner.getX() - 1 && x <= maxCorner.getX() + 1
+                && z >= minCorner.getZ() - 1 && z <= maxCorner.getZ() + 1
+                && !contains(x, y, z);
     }
 
     public boolean contains(double x, double y, double z) {

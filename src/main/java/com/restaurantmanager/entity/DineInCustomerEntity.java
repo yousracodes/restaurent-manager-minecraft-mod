@@ -202,11 +202,21 @@ public class DineInCustomerEntity extends CustomerEntity {
         RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, serverLevel);
         boolean preferSheltered = RestaurantConfig.isWeatherEffectsEnabled()
                 && WeatherCondition.inspect(serverLevel, restaurant.getDoorBellPos().orElse(restaurant.getSignPos())).isAdverse();
-        List<SeatTableLink> seatCandidates = access.seatTableLinks();
-        if (preferSheltered && seatCandidates.size() > 1) {
-            seatCandidates = seatCandidates.stream()
-                    .sorted(Comparator.comparing(link -> !RestaurantServiceConditions.isSeatSheltered(serverLevel, link.getChairPos())))
-                    .toList();
+        List<SeatTableLink> seatCandidates = new java.util.ArrayList<>(access.seatTableLinks());
+        if (seatCandidates.size() > 1) {
+            BlockPos myPos = this.blockPosition();
+            seatCandidates.sort(Comparator
+                    .comparing((SeatTableLink link) -> preferSheltered
+                            && !RestaurantServiceConditions.isSeatSheltered(serverLevel, link.getChairPos()))
+                    .thenComparingDouble(link -> link.getChairPos().distSqr(myPos)));
+            // Shuffle the top 3 closest (and sheltered, if raining) seats so the dining room fills organically.
+            int topWindow = Math.min(3, seatCandidates.size());
+            for (int i = topWindow - 1; i > 0; i--) {
+                int j = this.random.nextInt(i + 1);
+                SeatTableLink swap = seatCandidates.get(i);
+                seatCandidates.set(i, seatCandidates.get(j));
+                seatCandidates.set(j, swap);
+            }
         }
         Optional<SeatTableLink> linkedSeat = seatCandidates.stream()
                 .filter(link -> RestaurantSeatingApi.occupySeat(link.getChairPos(), this.getUUID(), serverLevel))
@@ -315,6 +325,11 @@ public class DineInCustomerEntity extends CustomerEntity {
     @Override
     public void invalidatePathForRestrictedAreas() {
         super.invalidatePathForRestrictedAreas();
+        this.seatApproachTarget = null;
+    }
+
+    @Override
+    protected void onMovementStuck() {
         this.seatApproachTarget = null;
     }
 
