@@ -311,7 +311,7 @@ public class CashRegisterScreen extends Screen {
         CodeGuiTheme.drawWoodIconBadge(graphics, x + 6, y + 4, 18);
         graphics.blit(COIN_ICON, x + 8, y + 6, 0, 0, 14, 14, 14, 14);
 
-        String title = trimText(data.restaurantName() + " — Price Ledger", 185);
+        String title = trimText(data.restaurantName() + " - Price Ledger", 185);
         graphics.drawString(font, title, x + 28, y + 9, CodeGuiTheme.LIGHT_TEXT, false);
 
         // Star rating badge
