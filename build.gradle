@@ -79,6 +79,10 @@ sourceSets.main.resources {
 }
 
 repositories {
+    maven {
+        name = 'NeoForged'
+        url = 'https://maven.neoforged.net/releases'
+    }
     if (project.hasProperty('testNumismatics')) {
         maven {
             name = 'Modrinth'
@@ -91,7 +95,7 @@ repositories {
 }
 
 dependencies {
-    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    minecraft "net.neoforged:forge:${minecraft_version}-${neo_version}"
 
     // Optional dev/test runtime mods: pass -PtestNumismatics=true to test with Create: Numismatics
     if (project.hasProperty('testNumismatics')) {
@@ -104,7 +108,8 @@ tasks.named('processResources', ProcessResources).configure {
     var replaceProperties = [
             minecraft_version       : minecraft_version,
             minecraft_version_range : minecraft_version_range,
-            forge_version           : forge_version,
+            neo_version             : neo_version,
+            forge_version           : neo_version,
             forge_version_range     : forge_version_range,
             loader_version_range    : loader_version_range,
             mod_id                  : mod_id,
