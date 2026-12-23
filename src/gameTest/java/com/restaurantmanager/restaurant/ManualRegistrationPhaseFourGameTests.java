@@ -65,8 +65,8 @@ public final class ManualRegistrationPhaseFourGameTests {
         RestaurantCustomerAccess access = RestaurantCustomerAccess.inspect(restaurant, helper.getLevel());
         helper.assertTrue(access.cashRegisters().size() == 1 && access.cashRegisters().get(0).equals(fallback),
                 "A missing primary register must be skipped in favor of another owned register");
-        helper.assertTrue(access.arrivalAnchor(restaurant, CustomerServiceType.TAKEOUT).filter(fallback::equals).isPresent(),
-                "A takeout stall without a Door Bell must arrive at its valid register");
+        helper.assertTrue(access.arrivalAnchor(restaurant, CustomerServiceType.TAKEOUT).filter(sign::equals).isPresent(),
+                "A takeout stall without a Door Bell must fall back to the restaurant sign as its arrival anchor");
         manager.removeRestaurantAt(sign);
         helper.succeed();
     }

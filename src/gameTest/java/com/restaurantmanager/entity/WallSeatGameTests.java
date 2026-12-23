@@ -120,8 +120,8 @@ public class WallSeatGameTests {
         customer.holdSeatPosition();
         customer.invalidatePathForRestrictedAreas(); // clears seatApproachTarget as after a reload
 
-        // Remove the Door Bell so !access.supports(DINE_IN) triggers while seated.
-        helper.setBlock(new BlockPos(1, 1, 1), Blocks.AIR);
+        // Remove the seat-table link so !access.supports(DINE_IN) triggers while seated.
+        RestaurantManager.get(helper.getLevel()).removeSeatTableLinkAt(absoluteChair);
 
         helper.runAfterDelay(5, () -> {
             helper.assertTrue(customer.state == CustomerState.LEAVING,
